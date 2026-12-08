@@ -1,9 +1,13 @@
 export interface WorkItem {
   id: string;
+  parentTaskId?: string;
+  subtasks: WorkSubtask[];
   title: string;
   project: string;
   dueDate: string;
   completed: boolean;
+  status: WorkItemStatus;
+  statusHistory: StatusHistoryEntry[];
   reminderList: string;
   reminderCalendarIdentifier: string;
   linkedToReminder: boolean;
@@ -13,6 +17,26 @@ export interface WorkItem {
   lastSyncedAt?: string;
   syncStatus?: "ok" | "missing" | "error";
   filePath: string;
+}
+
+export interface WorkSubtask {
+  id: string;
+  title: string;
+  status: WorkItemStatus;
+  completed: boolean;
+  details: string;
+  statusHistory: StatusHistoryEntry[];
+}
+
+export type WorkItemStatus = "planned" | "in-progress" | "waiting" | "completed";
+
+export interface StatusHistoryEntry {
+  status: WorkItemStatus;
+  changedAt: string;
+}
+
+export function isWorkItemStatus(value: string): value is WorkItemStatus {
+  return value === "planned" || value === "in-progress" || value === "waiting" || value === "completed";
 }
 
 export interface Reminder {
@@ -49,20 +73,30 @@ export interface BridgeResponse {
 
 export interface WorkTraceSettings {
   tasksFolder: string;
+  weeksFolder: string;
   selectedReminderCalendarIdentifier: string;
   selectedReminderListName: string;
   selectedReminderSourceName: string;
   bridgeExecutable: string;
   syncIntervalMinutes: number;
+  dailyLogReminderEnabled: boolean;
+  dailyLogReminderTime: string;
+  useSystemNotifications: boolean;
+  lastDailyReminderDate: string;
 }
 
 export const DEFAULT_SETTINGS: WorkTraceSettings = {
-  tasksFolder: "WorkTrace/Tasks",
+  tasksFolder: "Tasks",
+  weeksFolder: "Weeks",
   selectedReminderCalendarIdentifier: "",
   selectedReminderListName: "",
   selectedReminderSourceName: "",
   bridgeExecutable: "",
   syncIntervalMinutes: 5,
+  dailyLogReminderEnabled: true,
+  dailyLogReminderTime: "17:00",
+  useSystemNotifications: false,
+  lastDailyReminderDate: "",
 };
 
 export interface CompletionSyncDecision {
@@ -94,7 +128,7 @@ export function decideCompletionSync(
 }
 
 export function getTaskMarkdown(title: string, createdAt: string): string {
-  return `# ${title}\n\n## Progress log\n\n- ${createdAt} — Created\n\n## Outcome\n\n`;
+  return `# ${title}\n\n## Subtasks\n\n<!-- worktrace-subtasks:start -->\n<!-- worktrace-subtasks:end -->\n\n## Progress log\n\n- ${createdAt} — Created\n\n## Outcome\n\n`;
 }
 
 export function appendProgressEntry(markdown: string, entry: string): string {
@@ -112,9 +146,6 @@ export function appendProgressEntry(markdown: string, entry: string): string {
   return `${markdown.slice(0, insertAt)}\n\n${listItem}\n${markdown.slice(insertAt).replace(/^\s*/, "")}`;
 }
 
-export function formatLocalTimestamp(date = new Date()): string {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
+export function formatLocalDate(date = new Date()): string {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
 }

@@ -5,7 +5,9 @@
 .worktrace-header,
 .worktrace-item-title,
 .worktrace-item-actions,
-.worktrace-item-meta {
+.worktrace-item-meta,
+.worktrace-dashboard-header,
+.worktrace-dashboard-item {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -39,6 +41,50 @@
 
 .worktrace-item-actions {
   flex-wrap: wrap;
+}
+
+.worktrace-notification-toggle {
+  flex: 0 0 250px;
+  width: 250px;
+}
+
+.worktrace-dashboard-header,
+.worktrace-dashboard-item {
+  justify-content: space-between;
+}
+
+.worktrace-dashboard-item {
+  border-bottom: 1px solid var(--background-modifier-border);
+  flex-wrap: wrap;
+  padding: 8px 0;
+}
+
+.worktrace-dashboard-item input[type="checkbox"] {
+  margin: 0 2px 0 0;
+}
+
+.worktrace-subtask-header,
+.worktrace-subtask-row {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
+.worktrace-subtask-row {
+  border-bottom: 1px solid var(--background-modifier-border);
+  flex-wrap: wrap;
+  padding: 8px 0;
+}
+
+.worktrace-dashboard-title {
+  background: none;
+  border: 0;
+  color: var(--link-color);
+  padding: 0;
+}
+
+.worktrace-dashboard-item .worktrace-item-actions {
+  justify-content: flex-end;
 }
 
 .worktrace-warning,

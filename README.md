@@ -1,6 +1,6 @@
 # 周迹（WorkTrace）
 
-WorkTrace 是一个 macOS-only Obsidian 插件 MVP：在 Obsidian 中记录工作事项、进度与结果，并通过本机 EventKit 桥接程序与 Apple 提醒事项同步提醒和完成状态。
+WorkTrace 是一个 macOS-only Obsidian 插件：在 Obsidian 中管理跨周任务、每日工作记录和周报，并通过本机 EventKit 桥接程序与 Apple 提醒事项同步截止提醒和完成状态。
 
 - **Obsidian 是工作记录主库**：事项标题、项目、截止日期、进度日志和结果保存在 Markdown 文件中。
 - **Apple 提醒事项是跨设备待办与通知面板**：可以在 iPhone、iPad、Mac 等设备查看提醒并完成/重新打开。
@@ -8,14 +8,22 @@ WorkTrace 是一个 macOS-only Obsidian 插件 MVP：在 Obsidian 中记录工�
 
 ## 当前功能
 
-- 在 Obsidian 创建事项，填写标题、项目和可选截止日期；在 `WorkTrace/Tasks/` 下生成独立 Markdown 笔记。
-- 提供工作面板、完成/重新打开、编辑标题/项目/截止日期和追加进度日志。
+- 在 Vault 根目录的 `Tasks/任务总览.md` 中使用 WorkTrace 任务面板新建任务或将任务加入今天的日记。
+- 任务总览只显示父任务以保持简洁；父任务的 **Subtasks** 按钮打开子任务管理面板。
+- 每个任务一份以标题命名并附短 ID 的 Markdown 笔记（`任务标题-短ID.md`），记录项目、截止日期、状态历史和进展；改标题时文件会同步重命名并保留稳定 ID。
+- 父任务可有多个子任务；子任务作为结构化条目保存在父任务 Markdown 页面中，可单独编辑标题、状态和进展，也可单独加入当天日记。子任务由 Obsidian 管理，不单独创建 Apple 提醒。
+- 每周使用 Vault 根目录下的 ISO 周目录（如 `Weeks/2026-W50/`），放周报 `周报.md` 与每日 `YYYY-MM-DD.md`。
+- 周报包含上周任务状态变化和每日工作记录的确定性汇总，以及供用户填写的本周计划，不调用 AI。
+- 每周一 9:00 后创建当周目录和当天日记；其他日期 9:00 后创建当天日记。若 Obsidian 未运行，会在下次启动后补建当前周/当天的文件，不覆盖已有文件。
+- 默认在工作日 17:00 提醒填写当天工作记录；可在设置中关闭或修改时间，也可切换系统通知与 Obsidian 内通知。
+- 日报不自动记录任务起止时间或工时。你可以通过任务状态、进展日志以及当天日记自行补充工作细节。
+- 可在任务总览或工作面板中完成/重新打开、编辑标题/项目/截止日期/状态和追加进展日志。
 - 可从 EventKit 读取并按账户显示可写 Apple 提醒事项清单（例如 `iCloud — 工作`、`Exchange — Tasks`）；用户必须显式选择一个目标清单，WorkTrace 只在所选清单中新建提醒，不会自动创建清单。
 - 每个事项使用稳定 UUID，写入提醒备注中的 `[WorkTrace-ID: ...]` 标记进行关联。
 - 完成状态双向同步。手机端在 Reminders 中完成或撤销后，Mac 上的插件会在下次轮询时更新 Obsidian；Obsidian 中改变状态则同步到 Reminders。
 - 标题和截止日期以 Obsidian 为准；Reminders 中对这些字段的手动修改会在下一次同步时被 Obsidian 内容覆盖。
 - 提醒从 Apple Reminders 删除后，Obsidian 工作笔记保留并显示缺失状态；用户可显式重建提醒。删除 Obsidian 笔记不会删除 Apple 提醒事项。
-- 支持手动同步和可配置轮询（默认 5 分钟）。进度详情与结果保存在 Obsidian 的 `## Progress log` 和 `## Outcome` 区域。
+- 支持手动同步和可配置轮询（默认 5 分钟）。任务状态历史和进度保存在任务笔记；每日执行记录与结果由用户填写在周目录中的日记。
 - 同步失败会显示错误通知；不使用 shell 拼接命令，也不开放网络端口。
 
 完成状态依据上次成功同步的基线判断哪一端发生变化，因此误点完成后在任一端撤销，下一次同步都会传播撤销状态。对于布尔完成状态，如果两边从同一基线分别更新并得到不同状态，只有一端能不同于基线；若两边更新到同一状态则自然收敛，不需要“完成优先”规则。
@@ -50,12 +58,16 @@ native/build/WorkTraceBridge.app/Contents/MacOS/WorkTraceBridge
 3. 在 Obsidian 设置 → 第三方插件中启用 **WorkTrace**。
 4. WorkTrace 会自动从插件目录中的 `WorkTraceBridge.app/Contents/MacOS/WorkTraceBridge` 定位桥接程序。**WorkTrace Bridge executable** 设置可以留空；只有把桥接程序放到其他位置时才需要覆盖路径。也可粘贴 `.app` 包路径，插件会解析到包内可执行文件。
 5. 点击 **Load lists**，首次访问时授予 WorkTraceBridge 提醒事项权限，然后从账户限定的清单列表中选一个目标（例如 `Exchange — 工作`）。没有选择目标清单时，新任务仍可保存在 Obsidian，但不会在 Reminders 创建。
-6. 确认事项笔记文件夹和同步间隔。运行“Synchronize Apple Reminders”命令。
+6. 确认任务和周记录文件夹、同步间隔。默认文件夹是 Vault 根目录下的 `Tasks/` 和 `Weeks/`；任务总览会在 `Tasks/任务总览.md` 创建。“Open today's work log”和“Open this week's report”命令可打开对应日记/周报。
+
+从旧版升级时，如果设置仍使用默认的 `WorkTrace/Tasks` 或 `WorkTrace/Weeks`，插件会将对应记录迁移到 Vault 根目录的 `Tasks/`、`Weeks/`。旧版独立子任务页面会迁入父任务的内嵌子任务列表；原页面保存在隐藏目录 `Tasks/.archive/subtasks/` 以便恢复，文档中的旧链接会更新为块引用。遇到同名冲突时会保留未迁移的原文件并显示提示。
 
 插件内也可使用命令面板：
 
 - `Create work item`
 - `Open work board`
+- `Open today's work log`
+- `Open this week's report`
 - `Synchronize Apple Reminders`
 - 在事项笔记中使用 `Add progress update to current work item`
 
@@ -68,21 +80,30 @@ native/build/WorkTraceBridge.app/Contents/MacOS/WorkTraceBridge
 
 ## Progress log
 
-- Dec 8, 2026 at 3:00 PM — Created
-- Dec 9, 2026 at 11:30 AM — 完成数据核对，发现两项待确认
+- 2026-12-08 — Created
+- 2026-12-09 — 完成数据核对，发现两项待确认
 
 ## Outcome
 
 在此记录最终结果、影响和结论。
 ```
 
-事项 ID 和上次同步状态位于 frontmatter。建议正常通过面板或命令操作状态，不要手动改写 `worktraceId`、`lastSyncedCompleted` 等同步字段。可以直接编辑进度和结果正文。
+事项 ID 和上次同步状态位于 frontmatter。文件名使用任务标题和短 ID，例如 `准备项目复盘-a1b2c3d4.md`；短 ID 用于区分同名任务。建议正常通过面板或命令操作状态，不要手动改写 `worktraceId`、`lastSyncedCompleted` 等同步字段。可以直接编辑进度和结果正文。
+
+每日记录包含 `Today's focus`、`Work log`、`Unplanned work / collaboration` 和 `Follow-up`。通过任务面板的 **Add to today** 插入任务链接；链接只引用任务，不复制状态。当天的具体工作细节由用户填写在日记中，任务状态和持续进展则在任务记录中维护。
+
+父任务的 **Subtasks** 操作会打开子任务管理面板；子任务列表也显示在父任务页面的 `## Subtasks` 区域。管理面板可创建/编辑子任务、修改状态或加入当天日记。日记里的子任务链接使用 Obsidian 块引用（`[[父任务#^worktrace-subtask-ID]]`），点击后定位到父任务页面里的对应条目。
+
+在每日笔记的编辑模式中输入 `@`，即可按名称搜索父任务和子任务；选中后会插入相应的内部链接。父任务链接到任务页，子任务链接到父任务页中的具体块。也可以使用 Obsidian 原生的 `[[` 自动补全链接。
+
+每周报在创建时生成上周状态变化和日记条目的汇总，随后由用户填写本周计划。已有周报和日记不会被自动覆盖或重生成。
 
 ## 跨设备和权限边界
 
 - Apple Reminders 通过 Apple/iCloud 同步；Vault 需通过 Obsidian Sync、iCloud 或其他方式同步。两种同步各自有延迟。
 - Reminders 的手机端完成变更先进入 Apple Reminders；Obsidian/Agent 看到更新，需等 Vault 同步到 Mac 且 WorkTrace 轮询运行。
 - 插件是桌面端插件；EventKit 桥接只在 Mac 上运行，移动端不能直接调用桥接程序。移动端可操作 Apple 提醒事项。
+- 周目录的自动创建依赖 Obsidian 正在运行；若要求应用关闭时也准点执行，需要独立 macOS 自动化，本插件不包含该能力。
 - 桥接程序列出 Reminders 清单供用户选择；新建提醒时使用所选清单的 EventKit 标识，不按名称猜测账户，也不创建/写入其他清单。同步已有提醒时保留其现有清单位置。
 - WorkTrace 不会删除提醒，也不会把工作进度详情同步到 Reminders；本地工作记录不依赖提醒事项备注的同步。
 - 如果手动填路径，指向包内的可执行文件，或直接填 `.app` 包路径；不要把 `.app` 文件夹当作可执行程序运行。
@@ -91,8 +112,11 @@ native/build/WorkTraceBridge.app/Contents/MacOS/WorkTraceBridge
 
 ## MVP 限制 / 后续工作
 
-- 当前只同步完成状态、标题和截止日期，不处理提醒优先级、重复规则、子任务或完整备注。
+- 当前只同步父任务的完成状态、标题和截止日期；子任务只存在于 Obsidian，不单独同步为提醒。提醒优先级、重复规则和完整备注尚未实现。
 - 只有新建提醒使用当前选择的清单；更改目标清单不会自动移动已存在提醒。
 - 进度日志和结果目前以 Obsidian Markdown 为权威来源；Reminders 只放简短标题、截止日期和通知。
+- 周报汇总是规则化拼接，不是 AI 生成；不自动重写已经创建的周报。
+- 每日提醒只在 Obsidian 运行时调度；若当天设定时间时 Obsidian 未运行，会在当天重新打开后补发。若整天都没有打开 Obsidian，则不会发系统级后台提醒。
+- 系统通知需要在 WorkTrace 设置中启用并授予权限。按钮切换为禁用时，WorkTrace 改用 Obsidian 内通知，但不会撤销 macOS 的系统权限；如需撤销权限，请在 macOS 系统设置的通知权限中关闭 Obsidian。
 - 需在真实 Obsidian Vault 和用户明确授权的测试 Reminders 清单中手动验收端到端行为；构建/单测不会访问个人提醒事项。
-- Agent/MCP 集成、双端详细字段编辑冲突 UI 和同步历史尚未实现。
+- Agent/MCP 集成、用户自定义模板、重复事项和提醒字段的双端冲突处理尚未实现。

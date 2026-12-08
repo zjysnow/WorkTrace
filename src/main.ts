@@ -7,6 +7,7 @@ import {
   PluginSettingTab,
   Setting,
   TFile,
+  TFolder,
   normalizePath,
   parseYaml,
 } from "obsidian";
@@ -16,19 +17,41 @@ import {
   appendProgressEntry,
   decideCompletionSync,
   DEFAULT_SETTINGS,
-  formatLocalTimestamp,
+  formatLocalDate,
   getTaskMarkdown,
+  isWorkItemStatus,
   type BridgeRequest,
   type Reminder,
   type ReminderList,
+  type StatusHistoryEntry,
   type WorkItem,
+  type WorkItemStatus,
+  type WorkSubtask,
   type WorkTraceSettings,
 } from "./model";
 import { EventKitBridge } from "./bridge";
 import { resolveBridgeExecutable } from "./bridge-path";
 import { ProgressModal, TaskModal } from "./task-modal";
+import type { TaskInput } from "./task-modal";
+import { SubtaskEditModal, SubtaskManagerModal } from "./subtask-modal";
+import type { SubtaskInput } from "./subtask-modal";
+import { WorkTraceTaskSuggest } from "./task-suggest";
 import { WORKTRACE_VIEW_TYPE, WorkTraceView } from "./work-view";
 import type { WorkTraceViewActions } from "./work-view";
+import {
+  addDays,
+  buildDailyNote,
+  buildWeeklyReport,
+  appendUniqueSectionEntry,
+  getIsoWeek,
+  isAfterNineLocal,
+  localDateKey,
+  replaceManagedBlock,
+  shouldSendDailyLogReminder,
+  subtaskBlockId,
+  taskFileName,
+  summarizePreviousWeek,
+} from "./worklog";
 
 export default class WorkTracePlugin extends Plugin {
   settings: WorkTraceSettings = DEFAULT_SETTINGS;
@@ -36,7 +59,21 @@ export default class WorkTracePlugin extends Plugin {
   private syncInterval: number | undefined;
 
   async onload(): Promise<void> {
-    this.settings = { ...DEFAULT_SETTINGS, ...await this.loadData() };
+    const savedSettings = await this.loadData() as (Partial<WorkTraceSettings> & { activeTimer?: unknown }) | null;
+    if (savedSettings) delete savedSettings.activeTimer;
+    this.settings = { ...DEFAULT_SETTINGS, ...savedSettings };
+    let migratedFolders = false;
+    if (!savedSettings?.tasksFolder || savedSettings.tasksFolder === "WorkTrace/Tasks") {
+      await this.migrateLegacyFolder("WorkTrace/Tasks", "Tasks");
+      this.settings.tasksFolder = "Tasks";
+      migratedFolders = true;
+    }
+    if (!savedSettings?.weeksFolder || savedSettings.weeksFolder === "WorkTrace/Weeks") {
+      await this.migrateLegacyFolder("WorkTrace/Weeks", "Weeks");
+      this.settings.weeksFolder = "Weeks";
+      migratedFolders = true;
+    }
+    if (migratedFolders) await this.saveData(this.settings);
     this.registerView(WORKTRACE_VIEW_TYPE, (leaf) =>
       new WorkTraceView(leaf, this.getViewActions()),
     );
@@ -67,10 +104,64 @@ export default class WorkTracePlugin extends Plugin {
         return true;
       },
     });
+    this.addCommand({
+      id: "open-todays-work-log",
+      name: "Open today's work log",
+      callback: () => void this.openDailyNote(new Date()),
+    });
+    this.addCommand({
+      id: "open-weekly-report",
+      name: "Open this week's report",
+      callback: () => void this.openWeeklyReport(new Date()),
+    });
+    this.registerMarkdownCodeBlockProcessor("worktrace-tasks", (_source, element) => {
+      void this.renderTaskDashboard(element).catch((error: unknown) =>
+        this.reportError("Could not render task overview", error),
+      );
+    });
+    this.registerEditorSuggest(new WorkTraceTaskSuggest(
+      this.app,
+      () => normalizePath(this.settings.weeksFolder.trim()),
+      async () => {
+        const parents = await this.loadItems();
+        return parents.flatMap((parent) => [
+          {
+            title: parent.title,
+            status: this.statusLabel(parent.status),
+            filePath: parent.filePath,
+          },
+          ...parent.subtasks.map((subtask) => ({
+            title: subtask.title,
+            status: this.statusLabel(subtask.status),
+            filePath: parent.filePath,
+            parentTitle: parent.title,
+            blockId: subtaskBlockId(subtask.id),
+          })),
+        ]);
+      },
+    ));
     this.configureSyncTimer();
     this.app.workspace.onLayoutReady(() => {
       if (existsSync(this.bridgeExecutablePath)) void this.syncReminders(false);
+      void this.ensureTaskOverview()
+        .then(() => this.migrateTaskFileNames())
+        .then(() => this.migrateLegacySubtasks())
+        .catch((error: unknown) => this.reportError("Could not prepare task overview", error));
+      void this.ensureCalendarNotes().catch((error: unknown) =>
+        this.reportError("Could not create weekly notes", error),
+      );
+      void this.checkDailyLogReminder().catch((error: unknown) =>
+        this.reportError("Could not check the daily log reminder", error),
+      );
     });
+    this.registerInterval(window.setInterval(() => {
+      void this.ensureCalendarNotes().catch((error: unknown) =>
+        this.reportError("Could not create scheduled work notes", error),
+      );
+      void this.checkDailyLogReminder().catch((error: unknown) =>
+        this.reportError("Could not check the daily log reminder", error),
+      );
+    }, 60_000));
   }
 
   onunload(): void {
@@ -90,6 +181,68 @@ export default class WorkTracePlugin extends Plugin {
   async fetchReminderLists(): Promise<ReminderList[]> {
     const response = await this.bridge.request({ action: "lists" });
     return response.lists ?? [];
+  }
+
+  async toggleDailySystemNotifications(): Promise<void> {
+    if (this.settings.useSystemNotifications) {
+      this.settings.useSystemNotifications = false;
+      await this.saveSettings();
+      new Notice("WorkTrace will use in-app notices. macOS notification permission remains unchanged.");
+      return;
+    }
+
+    if (!("Notification" in window)) {
+      new Notice("System notifications are unavailable in this Obsidian environment.");
+      return;
+    }
+    try {
+      const permission = await window.Notification.requestPermission();
+      if (permission === "granted") {
+        this.settings.useSystemNotifications = true;
+        await this.saveSettings();
+        new Notice("WorkTrace system notifications enabled.");
+      } else {
+        new Notice("System notification permission was not granted; WorkTrace will use an in-app notice.");
+      }
+    } catch (error) {
+      this.reportError("Could not request system notification permission", error);
+    }
+  }
+
+  private async checkDailyLogReminder(now = new Date()): Promise<void> {
+    if (!this.settings.dailyLogReminderEnabled) return;
+    if (!shouldSendDailyLogReminder(
+      now,
+      this.settings.dailyLogReminderTime,
+      this.settings.lastDailyReminderDate,
+    )) return;
+
+    const date = localDateKey(now);
+    const nextSettings = { ...this.settings, lastDailyReminderDate: date };
+    await this.saveData(nextSettings);
+    this.settings = nextSettings;
+
+    const message = "Workday wrap-up: fill in today's WorkTrace work log.";
+    if (
+      this.settings.useSystemNotifications &&
+      "Notification" in window &&
+      window.Notification.permission === "granted"
+    ) {
+      try {
+        const notification = new window.Notification("WorkTrace", { body: message });
+        notification.onclick = () => {
+          window.focus();
+          void this.openDailyNote(now).catch((error: unknown) =>
+            this.reportError("Could not open today's work log", error),
+          );
+          notification.close();
+        };
+        return;
+      } catch (error) {
+        this.reportError("System notification failed; falling back to an in-app notice", error);
+      }
+    }
+    new Notice(message, 15_000);
   }
 
   private configureSyncTimer(): void {
@@ -125,10 +278,7 @@ export default class WorkTracePlugin extends Plugin {
       refresh: async () => this.loadItems(),
       create: () => this.openCreateModal(),
       toggleCompleted: async (item) => {
-        await this.updateFrontmatter(item.filePath, (frontmatter) => {
-          frontmatter.completed = !item.completed;
-          frontmatter.updatedAt = new Date().toISOString();
-        });
+        await this.setTaskStatus(item, item.completed ? "planned" : "completed");
         await this.syncReminders(true);
         await this.refreshBoard();
       },
@@ -147,6 +297,10 @@ export default class WorkTracePlugin extends Plugin {
           this.reportError("Could not recreate reminder", error);
         }
       },
+      addToToday: async (item) => {
+        await this.addTaskToDailyNote(item, new Date());
+      },
+      manageSubtasks: (item) => this.openSubtaskManager(item),
     };
   }
 
@@ -167,16 +321,182 @@ export default class WorkTracePlugin extends Plugin {
     }
   }
 
-  private openCreateModal(): void {
+  private openCreateModal(addToToday = false, onFinished?: () => void): void {
     new TaskModal(this.app, undefined, (input) => {
-      void this.createItem(input).catch((error: unknown) => this.reportError("Could not create work item", error));
+      void this.createItem(input, addToToday)
+        .then(() => onFinished?.())
+        .catch((error: unknown) => this.reportError("Could not create work item", error));
     }).open();
   }
 
-  private openEditModal(item: WorkItem): void {
+  private openEditModal(item: WorkItem, onFinished?: () => void): void {
     new TaskModal(this.app, item, (input) => {
-      void this.updateItem(item, input).catch((error: unknown) => this.reportError("Could not update work item", error));
+      void this.updateItem(item, input)
+        .then(() => onFinished?.())
+        .catch((error: unknown) => this.reportError("Could not update work item", error));
     }).open();
+  }
+
+  private openSubtaskManager(parent: WorkItem): void {
+    let manager: SubtaskManagerModal;
+    const refresh = (): void => {
+      void manager.refresh().catch((error: unknown) =>
+        this.reportError("Could not refresh subtasks", error),
+      );
+    };
+    manager = new SubtaskManagerModal(this.app, parent.title, {
+      load: async () => (await this.findTask(parent.id))?.subtasks ?? [],
+      create: () => this.openCreateSubtaskModal(parent, refresh),
+      edit: (subtask) => this.openEditSubtaskModal(parent, subtask, refresh),
+      toggle: (subtask) => this.setSubtaskStatus(
+        parent.id,
+        subtask,
+        subtask.completed ? "planned" : "completed",
+      ),
+      addToToday: (subtask) => this.addSubtaskToDailyNote(parent, subtask, new Date()),
+      open: (subtask) => this.openSubtaskReference(parent, subtask),
+    });
+    manager.open();
+  }
+
+  private openCreateSubtaskModal(parent: WorkItem, onFinished: () => void): void {
+    new SubtaskEditModal(this.app, undefined, (input) => {
+      void this.createSubtask(parent, input)
+        .then(onFinished)
+        .catch((error: unknown) => this.reportError("Could not create subtask", error));
+    }).open();
+  }
+
+  private openEditSubtaskModal(parent: WorkItem, subtask: WorkSubtask, onFinished: () => void): void {
+    new SubtaskEditModal(this.app, subtask, (input) => {
+      void this.updateSubtask(parent.id, subtask, input)
+        .then(onFinished)
+        .catch((error: unknown) => this.reportError("Could not update subtask", error));
+    }).open();
+  }
+
+  private async createSubtask(parent: WorkItem, input: SubtaskInput): Promise<void> {
+    const now = new Date().toISOString();
+    const subtask: WorkSubtask = {
+      id: crypto.randomUUID(),
+      title: input.title,
+      status: input.status,
+      completed: input.status === "completed",
+      details: input.details,
+      statusHistory: [{ status: input.status, changedAt: now }],
+    };
+    await this.updateFrontmatter(parent.filePath, (frontmatter) => {
+      frontmatter.subtasks = [...this.subtasksValue(frontmatter.subtasks), subtask];
+      frontmatter.updatedAt = now;
+    });
+    await this.updateParentSubtaskLinks(parent.id);
+  }
+
+  private async updateSubtask(
+    parentTaskId: string,
+    subtask: WorkSubtask,
+    input: SubtaskInput,
+  ): Promise<void> {
+    const parent = await this.findTask(parentTaskId);
+    if (!parent) throw new Error(`Parent task not found: ${parentTaskId}`);
+    const now = new Date().toISOString();
+    await this.updateFrontmatter(parent.filePath, (frontmatter) => {
+      frontmatter.subtasks = this.subtasksValue(frontmatter.subtasks).map((current) => {
+        if (current.id !== subtask.id) return current;
+        return {
+          ...current,
+          title: input.title,
+          status: input.status,
+          completed: input.status === "completed",
+          details: input.details,
+          statusHistory: current.status === input.status
+            ? current.statusHistory
+            : [...current.statusHistory, { status: input.status, changedAt: now }],
+        };
+      });
+      frontmatter.updatedAt = now;
+    });
+    await this.updateParentSubtaskLinks(parentTaskId);
+  }
+
+  private async setSubtaskStatus(
+    parentTaskId: string,
+    subtask: WorkSubtask,
+    status: WorkItemStatus,
+  ): Promise<void> {
+    const parent = await this.findTask(parentTaskId);
+    if (!parent) throw new Error(`Parent task not found: ${parentTaskId}`);
+    const now = new Date().toISOString();
+    await this.updateFrontmatter(parent.filePath, (frontmatter) => {
+      frontmatter.subtasks = this.subtasksValue(frontmatter.subtasks).map((current) => {
+        if (current.id !== subtask.id) return current;
+        return {
+          ...current,
+          status,
+          completed: status === "completed",
+          statusHistory: current.status === status
+            ? current.statusHistory
+            : [...current.statusHistory, { status, changedAt: now }],
+        };
+      });
+      frontmatter.updatedAt = now;
+    });
+    await this.updateParentSubtaskLinks(parentTaskId);
+  }
+
+  private async findTask(id: string): Promise<WorkItem | undefined> {
+    return (await this.loadItems()).find((item) => item.id === id);
+  }
+
+  private async addSubtaskToDailyNote(
+    parent: WorkItem,
+    subtask: WorkSubtask,
+    date: Date,
+  ): Promise<void> {
+    await this.ensureCalendarNotes(date, true);
+    const week = getIsoWeek(date);
+    const path = normalizePath(`${this.settings.weeksFolder}/${week.key}/${localDateKey(date)}.md`);
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile)) throw new Error(`Daily note was not created: ${path}`);
+    const marker = `<!-- worktrace-task:${subtask.id} -->`;
+    const target = `${parent.filePath.replace(/\.md$/, "")}#^${subtaskBlockId(subtask.id)}`;
+    const entry = `- [[${target}|${subtask.title}]] ${marker}`;
+    await this.app.vault.process(file, (contents) =>
+      appendUniqueSectionEntry(contents, "## Today's focus", entry, marker),
+    );
+    await this.app.workspace.openLinkText(path, "", true);
+    new Notice(`Added subtask “${subtask.title}” to today's note.`);
+  }
+
+  private async openSubtaskReference(parent: WorkItem, subtask: WorkSubtask): Promise<void> {
+    const target = `${parent.filePath.replace(/\.md$/, "")}#^${subtaskBlockId(subtask.id)}`;
+    await this.app.workspace.openLinkText(target, "", true);
+  }
+
+  private async updateParentSubtaskLinks(parentTaskId: string): Promise<void> {
+    const parent = await this.findTask(parentTaskId);
+    if (!parent) return;
+    const lines = parent.subtasks.map((subtask) => {
+      const checkbox = subtask.completed ? "x" : " ";
+      const status = this.statusLabel(subtask.status);
+      const block = subtaskBlockId(subtask.id);
+      const line = `- [${checkbox}] ${subtask.title} — ${status} ^${block}`;
+      const details = subtask.details.trim();
+      return details
+        ? `${line}\n${details.split(/\r?\n/).map((detail) => `  > ${detail}`).join("\n")}`
+        : line;
+    });
+    const file = this.app.vault.getAbstractFileByPath(parent.filePath);
+    if (!(file instanceof TFile)) return;
+    await this.app.vault.process(file, (contents) =>
+      replaceManagedBlock(
+        contents,
+        "## Subtasks",
+        "<!-- worktrace-subtasks:start -->",
+        "<!-- worktrace-subtasks:end -->",
+        lines.join("\n"),
+      ),
+    );
   }
 
   private openProgressModal(file: TFile): void {
@@ -185,20 +505,28 @@ export default class WorkTracePlugin extends Plugin {
     }).open();
   }
 
-  private async createItem(input: { title: string; project: string; dueDate: string }): Promise<void> {
+  private async createItem(
+    input: { title: string; project: string; dueDate: string; status: WorkItemStatus },
+    addToToday = false,
+  ): Promise<void> {
     const folder = normalizePath(this.settings.tasksFolder.trim());
     if (!folder) throw new Error("Set a task folder in WorkTrace settings.");
     await this.ensureFolder(folder);
     const id = crypto.randomUUID();
-    const filePath = normalizePath(`${folder}/task-${id}.md`);
-    const timestamp = formatLocalTimestamp();
+    const filePath = normalizePath(`${folder}/${taskFileName(input.title, id)}`);
+    const timestamp = formatLocalDate();
     const file = await this.app.vault.create(filePath, getTaskMarkdown(input.title, timestamp));
     await this.updateFrontmatter(file.path, (frontmatter) => {
       frontmatter.worktraceId = id;
       frontmatter.title = input.title;
       frontmatter.project = input.project;
       frontmatter.dueDate = input.dueDate;
-      frontmatter.completed = false;
+      frontmatter.status = input.status;
+      frontmatter.completed = input.status === "completed";
+      frontmatter.statusHistory = [{
+        status: input.status,
+        changedAt: new Date().toISOString(),
+      }];
       frontmatter.reminderList = this.settings.selectedReminderListName;
       frontmatter.reminderSource = this.settings.selectedReminderSourceName;
       frontmatter.reminderCalendarIdentifier = this.settings.selectedReminderCalendarIdentifier;
@@ -207,18 +535,30 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.updatedAt = new Date().toISOString();
     });
     new Notice("Work item created in Obsidian.");
+    if (addToToday) {
+      const item = (await this.loadItems()).find((candidate) => candidate.id === id);
+      if (item) await this.addTaskToDailyNote(item, new Date());
+    }
     await this.syncReminders(true);
     await this.refreshBoard();
   }
 
   private async updateItem(
     item: WorkItem,
-    input: { title: string; project: string; dueDate: string },
+    input: { title: string; project: string; dueDate: string; status: WorkItemStatus },
   ): Promise<void> {
     await this.updateFrontmatter(item.filePath, (frontmatter) => {
       frontmatter.title = input.title;
       frontmatter.project = input.project;
       frontmatter.dueDate = input.dueDate;
+      if (frontmatter.status !== input.status) {
+        frontmatter.statusHistory = [
+          ...this.statusHistoryValue(frontmatter.statusHistory),
+          { status: input.status, changedAt: new Date().toISOString() },
+        ];
+      }
+      frontmatter.status = input.status;
+      frontmatter.completed = input.status === "completed";
       frontmatter.updatedAt = new Date().toISOString();
     });
     const file = this.app.vault.getAbstractFileByPath(item.filePath);
@@ -227,12 +567,13 @@ export default class WorkTracePlugin extends Plugin {
         contents.replace(/^# .*$/m, () => `# ${input.title}`),
       );
     }
+    await this.renameTaskFile(item.filePath, input.title, item.id);
     await this.syncReminders(true);
     await this.refreshBoard();
   }
 
   private async addProgress(file: TFile, text: string): Promise<void> {
-    const entry = `${formatLocalTimestamp()} — ${text}`;
+    const entry = `${formatLocalDate()} — ${text}`;
     await this.app.vault.process(file, (contents) => appendProgressEntry(contents, entry));
     await this.updateFrontmatter(file.path, (frontmatter) => {
       frontmatter.updatedAt = new Date().toISOString();
@@ -249,6 +590,334 @@ export default class WorkTracePlugin extends Plugin {
       const existing = this.app.vault.getAbstractFileByPath(current);
       if (!existing) await this.app.vault.createFolder(current);
     }
+  }
+
+  private async migrateLegacyFolder(oldPath: string, newPath: string): Promise<void> {
+    const source = this.app.vault.getAbstractFileByPath(oldPath);
+    if (!(source instanceof TFolder)) return;
+    const destination = this.app.vault.getAbstractFileByPath(newPath);
+    if (!destination) {
+      await this.app.fileManager.renameFile(source, newPath);
+      return;
+    }
+    if (!(destination instanceof TFolder)) {
+      new Notice(`Could not migrate ${oldPath}: ${newPath} already exists and is not a folder.`);
+      return;
+    }
+
+    const conflicts: string[] = [];
+    const moveChildren = async (folder: TFolder, relativePath: string): Promise<void> => {
+      for (const child of [...folder.children]) {
+        const relative = relativePath ? `${relativePath}/${child.name}` : child.name;
+        const target = normalizePath(`${newPath}/${relative}`);
+        const existing = this.app.vault.getAbstractFileByPath(target);
+        if (existing) {
+          if (child instanceof TFolder && existing instanceof TFolder) {
+            await moveChildren(child, relative);
+          } else {
+            conflicts.push(target);
+          }
+          continue;
+        }
+        await this.app.fileManager.renameFile(child, target);
+      }
+    };
+    await moveChildren(source, "");
+    if (conflicts.length > 0) {
+      new Notice(`Some old WorkTrace files were not moved because the destination already exists: ${conflicts.join(", ")}`, 10_000);
+    }
+  }
+
+  private async ensureTaskOverview(): Promise<TFile> {
+    const folder = normalizePath(this.settings.tasksFolder.trim());
+    if (!folder) throw new Error("Set a task folder in WorkTrace settings.");
+    await this.ensureFolder(folder);
+    const path = normalizePath(`${folder}/任务总览.md`);
+    const existing = this.app.vault.getAbstractFileByPath(path);
+    if (existing instanceof TFile) return existing;
+    return this.app.vault.create(
+      path,
+      `# WorkTrace 任务总览\n\n通过下方任务面板创建任务、管理子任务或加入今天的日记。\n\n\`\`\`worktrace-tasks\n\`\`\`\n`,
+    );
+  }
+
+  private async migrateTaskFileNames(): Promise<void> {
+    const parents = await this.loadItems();
+    for (const parent of parents) {
+      await this.renameTaskFile(parent.filePath, parent.title, parent.id);
+    }
+  }
+
+  private async migrateLegacySubtasks(): Promise<void> {
+    const folder = normalizePath(this.settings.tasksFolder.trim());
+    const parents = await this.loadItems();
+    const parentsById = new Map(parents.map((parent) => [parent.id, parent]));
+    const archiveFolder = normalizePath(`${folder}/.archive/subtasks`);
+
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      if (!file.path.startsWith(`${folder}/`) || file.path.startsWith(`${folder}/.archive/`)) continue;
+      const contents = await this.app.vault.read(file);
+      const frontmatter = this.readFrontmatter(contents);
+      const parentId = this.stringValue(frontmatter.parentTaskId);
+      const id = this.stringValue(frontmatter.worktraceId);
+      const title = this.stringValue(frontmatter.title);
+      if (!parentId || !id || !title) continue;
+
+      const parent = parentsById.get(parentId);
+      if (!parent) {
+        new Notice(`Could not migrate subtask “${title}”: parent task ${parentId} was not found.`, 10_000);
+        continue;
+      }
+
+      const status = this.workItemStatusValue(frontmatter.status, frontmatter.completed === true);
+      const subtask: WorkSubtask = {
+        id,
+        title,
+        status,
+        completed: status === "completed",
+        details: this.legacySubtaskDetails(contents),
+        statusHistory: this.statusHistoryValue(frontmatter.statusHistory),
+      };
+      await this.updateFrontmatter(parent.filePath, (parentFrontmatter) => {
+        const existing = this.subtasksValue(parentFrontmatter.subtasks);
+        if (!existing.some((item) => item.id === id)) {
+          parentFrontmatter.subtasks = [...existing, subtask];
+        }
+      });
+
+      await this.updateParentSubtaskLinks(parentId);
+      await this.replaceLegacySubtaskLinks(file.path, parent.filePath, subtask);
+      await this.ensureFolder(archiveFolder);
+      const archivePath = normalizePath(`${archiveFolder}/${taskFileName(title, id)}`);
+      if (this.app.vault.getAbstractFileByPath(archivePath)) {
+        new Notice(`Imported subtask “${title}”, but its legacy note remains at ${file.path} because the archive name already exists.`);
+      } else {
+        await this.app.fileManager.renameFile(file, archivePath);
+      }
+    }
+
+    const legacyFolder = this.app.vault.getAbstractFileByPath(`${folder}/子任务`);
+    if (legacyFolder instanceof TFolder) await this.removeEmptyFolders(legacyFolder);
+  }
+
+  private async removeEmptyFolders(folder: TFolder): Promise<void> {
+    for (const child of [...folder.children]) {
+      if (child instanceof TFolder) await this.removeEmptyFolders(child);
+    }
+    if (folder.children.length > 0) return;
+    try {
+      await this.app.vault.adapter.rmdir(folder.path, false);
+      if (folder.parent) {
+        const index = folder.parent.children.indexOf(folder);
+        if (index >= 0) folder.parent.children.splice(index, 1);
+      }
+    } catch (error) {
+      this.reportError(`Could not remove empty legacy folder ${folder.path}`, error);
+    }
+  }
+
+  private legacySubtaskDetails(markdown: string): string {
+    const frontmatterEnd = markdown.match(/^---\s*\n[\s\S]*?\n---\s*\n/);
+    let body = frontmatterEnd ? markdown.slice(frontmatterEnd[0].length) : markdown;
+    body = body.replace(/^# .*$(?:\r?\n)?/m, "");
+    body = body.replace(
+      /## Subtasks\s*<!-- worktrace-subtasks:start -->\s*<!-- worktrace-subtasks:end -->\s*/m,
+      "",
+    );
+    return body.trim();
+  }
+
+  private async replaceLegacySubtaskLinks(
+    oldFilePath: string,
+    parentFilePath: string,
+    subtask: WorkSubtask,
+  ): Promise<void> {
+    const oldTarget = oldFilePath.replace(/\.md$/, "");
+    const parentTarget = parentFilePath.replace(/\.md$/, "");
+    const newTarget = `${parentTarget}#^${subtaskBlockId(subtask.id)}`;
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      if (file.path === oldFilePath) continue;
+      await this.app.vault.process(file, (contents) => {
+        const aliasedTarget = `[[${oldTarget}|`;
+        const plainTarget = `[[${oldTarget}]]`;
+        if (!contents.includes(aliasedTarget) && !contents.includes(plainTarget)) return contents;
+        return contents
+          .split(aliasedTarget).join(`[[${newTarget}|`)
+          .split(plainTarget).join(`[[${newTarget}|${subtask.title}]]`);
+      });
+    }
+  }
+
+  private async renameTaskFile(filePath: string, title: string, id: string): Promise<void> {
+    const target = normalizePath(`${this.settings.tasksFolder}/${taskFileName(title, id)}`);
+    if (target === filePath) return;
+    const existing = this.app.vault.getAbstractFileByPath(target);
+    if (existing) {
+      new Notice(`Could not rename task note to ${target}: a file with that name already exists.`);
+      return;
+    }
+    const file = this.app.vault.getAbstractFileByPath(filePath);
+    if (!(file instanceof TFile)) return;
+    await this.app.fileManager.renameFile(file, target);
+  }
+
+  private async renderTaskDashboard(element: HTMLElement): Promise<void> {
+    element.empty();
+    element.addClass("worktrace-task-dashboard");
+    const header = element.createDiv({ cls: "worktrace-dashboard-header" });
+    header.createEl("strong", { text: "WorkTrace tasks" });
+    const refreshDashboard = (): void => {
+      void this.renderTaskDashboard(element).catch((error: unknown) =>
+        this.reportError("Could not refresh task overview", error),
+      );
+    };
+    const create = header.createEl("button", { text: "New task and add to today" });
+    create.addEventListener("click", () => this.openCreateModal(true, refreshDashboard));
+    const refresh = header.createEl("button", { text: "Refresh" });
+    refresh.addEventListener("click", refreshDashboard);
+
+    const items = await this.loadItems();
+    if (items.length === 0) {
+      element.createEl("p", { text: "No tasks yet.", cls: "worktrace-empty" });
+      return;
+    }
+
+    for (const item of items) {
+      const row = element.createDiv({ cls: "worktrace-dashboard-item" });
+      const checkbox = row.createEl("input", { type: "checkbox" });
+      checkbox.checked = item.completed;
+      checkbox.setAttribute("aria-label", item.completed ? "Reopen task" : "Complete task");
+      checkbox.addEventListener("change", () => {
+        void (async () => {
+          await this.setTaskStatus(item, item.completed ? "planned" : "completed");
+          await this.syncReminders(true);
+          await this.renderTaskDashboard(element);
+        })().catch((error: unknown) =>
+          this.reportError("Could not update task", error),
+        );
+      });
+      const title = row.createEl("button", { text: item.title, cls: "worktrace-dashboard-title" });
+      title.addEventListener("click", () => {
+        void this.app.workspace.openLinkText(item.filePath, "", true).catch((error: unknown) =>
+          this.reportError("Could not open task note", error),
+        );
+      });
+      row.createSpan({
+        text: this.statusLabel(item.status),
+        cls: "worktrace-item-meta",
+      });
+      const actions = row.createDiv({ cls: "worktrace-item-actions" });
+      const edit = actions.createEl("button", { text: "Edit" });
+      edit.addEventListener("click", () => this.openEditModal(item, refreshDashboard));
+      const subtasks = actions.createEl("button", { text: "Subtasks" });
+      subtasks.addEventListener("click", () => this.openSubtaskManager(item));
+      const addToday = actions.createEl("button", { text: "Add to today" });
+      addToday.addEventListener("click", () => {
+        void this.addTaskToDailyNote(item, new Date()).catch((error: unknown) =>
+          this.reportError("Could not add task to today's note", error),
+        );
+      });
+    }
+  }
+
+  private async ensureCalendarNotes(date = new Date(), force = false): Promise<void> {
+    if (!force && !isAfterNineLocal(date)) return;
+    const week = getIsoWeek(date);
+    const weekFolder = normalizePath(`${this.settings.weeksFolder.trim()}/${week.key}`);
+    if (!this.settings.weeksFolder.trim()) throw new Error("Set a weekly notes folder in WorkTrace settings.");
+    await this.ensureFolder(weekFolder);
+
+    const reportPath = normalizePath(`${weekFolder}/周报.md`);
+    if (!this.app.vault.getAbstractFileByPath(reportPath)) {
+      const summary = await this.collectPreviousWeekSummary(week);
+      await this.app.vault.create(reportPath, buildWeeklyReport(week, summary));
+    }
+
+    const dailyPath = normalizePath(`${weekFolder}/${localDateKey(date)}.md`);
+    if (!this.app.vault.getAbstractFileByPath(dailyPath)) {
+      await this.app.vault.create(dailyPath, buildDailyNote(date));
+    }
+  }
+
+  private async collectPreviousWeekSummary(week: ReturnType<typeof getIsoWeek>): Promise<string> {
+    const weeksFolder = normalizePath(this.settings.weeksFolder.trim());
+    const previousStart = addDays(week.start, -7);
+    const previousWeek = getIsoWeek(new Date(`${previousStart}T12:00:00`));
+    const dailyEntries: string[] = [];
+    for (let offset = 0; offset < 7; offset += 1) {
+      const date = addDays(previousStart, offset);
+      const path = normalizePath(`${weeksFolder}/${previousWeek.key}/${date}.md`);
+      const file = this.app.vault.getAbstractFileByPath(path);
+      if (file instanceof TFile) dailyEntries.push(await this.app.vault.read(file));
+    }
+    const parents = await this.loadItems();
+    const items = parents.flatMap((parent) => [
+      parent,
+      ...parent.subtasks.map((subtask): WorkItem => ({
+        id: subtask.id,
+        parentTaskId: parent.id,
+        subtasks: [],
+        title: subtask.title,
+        project: parent.project,
+        dueDate: parent.dueDate,
+        completed: subtask.completed,
+        status: subtask.status,
+        statusHistory: subtask.statusHistory,
+        reminderList: "",
+        reminderCalendarIdentifier: "",
+        linkedToReminder: false,
+        filePath: parent.filePath,
+      })),
+    ]);
+    return summarizePreviousWeek(
+      week,
+      dailyEntries,
+      items,
+      new Map(items.map((item) => [item.id, item.statusHistory])),
+    );
+  }
+
+  private async openDailyNote(date: Date): Promise<void> {
+    await this.ensureCalendarNotes(date, true);
+    const week = getIsoWeek(date);
+    const path = normalizePath(`${this.settings.weeksFolder}/${week.key}/${localDateKey(date)}.md`);
+    await this.app.workspace.openLinkText(path, "", true);
+  }
+
+  private async openWeeklyReport(date: Date): Promise<void> {
+    await this.ensureCalendarNotes(date, true);
+    const week = getIsoWeek(date);
+    const path = normalizePath(`${this.settings.weeksFolder}/${week.key}/周报.md`);
+    await this.app.workspace.openLinkText(path, "", true);
+  }
+
+  private async addTaskToDailyNote(item: WorkItem, date: Date): Promise<void> {
+    await this.ensureCalendarNotes(date, true);
+    const week = getIsoWeek(date);
+    const path = normalizePath(`${this.settings.weeksFolder}/${week.key}/${localDateKey(date)}.md`);
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile)) throw new Error(`Daily note was not created: ${path}`);
+    const marker = `<!-- worktrace-task:${item.id} -->`;
+    const markdownLink = `[[${item.filePath.replace(/\.md$/, "")}|${item.title}]]`;
+    await this.app.vault.process(file, (contents) => {
+      return appendUniqueSectionEntry(
+        contents,
+        "## Today's focus",
+        `- ${markdownLink} ${marker}`,
+        marker,
+      );
+    });
+    await this.app.workspace.openLinkText(path, "", true);
+    new Notice(`Added “${item.title}” to today's note.`);
+  }
+
+  private statusLabel(status: WorkItemStatus): string {
+    return {
+      planned: "Planned",
+      "in-progress": "In progress",
+      waiting: "Waiting",
+      completed: "Completed",
+    }[status];
   }
 
   private async updateFrontmatter(
@@ -269,12 +938,19 @@ export default class WorkTracePlugin extends Plugin {
       const content = await this.app.vault.read(file);
       const frontmatter = this.readFrontmatter(content);
       if (typeof frontmatter.worktraceId !== "string" || typeof frontmatter.title !== "string") continue;
+      const taskParentId = this.stringValue(frontmatter.parentTaskId);
+      if (taskParentId || file.path.startsWith(`${folder}/.archive/`)) continue;
+      const completed = frontmatter.completed === true || frontmatter.status === "completed";
+      const status = this.workItemStatusValue(frontmatter.status, completed);
       items.push({
         id: frontmatter.worktraceId,
         title: frontmatter.title,
         project: this.stringValue(frontmatter.project),
         dueDate: this.stringValue(frontmatter.dueDate),
-        completed: frontmatter.completed === true,
+        completed,
+        status,
+        subtasks: this.subtasksValue(frontmatter.subtasks),
+        statusHistory: this.statusHistoryValue(frontmatter.statusHistory),
         reminderList: this.stringValue(frontmatter.reminderList) || this.settings.selectedReminderListName,
         reminderCalendarIdentifier: this.stringValue(frontmatter.reminderCalendarIdentifier),
         linkedToReminder: frontmatter.linkedToReminder === true,
@@ -291,6 +967,26 @@ export default class WorkTracePlugin extends Plugin {
     return items.sort((left, right) => {
       if (left.completed !== right.completed) return left.completed ? 1 : -1;
       return left.dueDate.localeCompare(right.dueDate) || left.title.localeCompare(right.title);
+    });
+  }
+
+  private subtasksValue(value: unknown): WorkSubtask[] {
+    if (!Array.isArray(value)) return [];
+    return value.flatMap((entry): WorkSubtask[] => {
+      if (typeof entry !== "object" || entry === null) return [];
+      const candidate = entry as Record<string, unknown>;
+      const id = this.stringValue(candidate.id);
+      const title = this.stringValue(candidate.title);
+      if (!id || !title) return [];
+      const completed = candidate.completed === true || candidate.status === "completed";
+      return [{
+        id,
+        title,
+        status: this.workItemStatusValue(candidate.status, completed),
+        completed,
+        details: this.stringValue(candidate.details),
+        statusHistory: this.statusHistoryValue(candidate.statusHistory),
+      }];
     });
   }
 
@@ -312,6 +1008,28 @@ export default class WorkTracePlugin extends Plugin {
       return `${year}-${month}-${day}`;
     }
     return "";
+  }
+
+  private timestampValue(value: unknown): string {
+    if (typeof value === "string") return value;
+    return value instanceof Date ? value.toISOString() : "";
+  }
+
+  private workItemStatusValue(value: unknown, completed: boolean): WorkItemStatus {
+    if (completed) return "completed";
+    return typeof value === "string" && isWorkItemStatus(value) ? value : "planned";
+  }
+
+  private statusHistoryValue(value: unknown): StatusHistoryEntry[] {
+    if (!Array.isArray(value)) return [];
+    return value.flatMap((entry): StatusHistoryEntry[] => {
+      if (typeof entry !== "object" || entry === null) return [];
+      const candidate = entry as Record<string, unknown>;
+      const changedAt = this.timestampValue(candidate.changedAt);
+      const status = candidate.status;
+      if (typeof status !== "string" || !isWorkItemStatus(status) || !changedAt) return [];
+      return [{ status, changedAt }];
+    });
   }
 
   private syncStatusValue(value: unknown): WorkItem["syncStatus"] {
@@ -368,6 +1086,17 @@ export default class WorkTracePlugin extends Plugin {
     if (decision.action === "to-obsidian") {
       await this.updateFrontmatter(item.filePath, (frontmatter) => {
         frontmatter.completed = remote.completed;
+        const nextStatus: WorkItemStatus = remote.completed
+          ? "completed"
+          : frontmatter.status === "completed" ? "planned" : item.status;
+        if (frontmatter.status !== nextStatus) {
+          frontmatter.statusHistory = [
+            ...this.statusHistoryValue(frontmatter.statusHistory),
+            { status: nextStatus, changedAt: new Date().toISOString() },
+          ];
+        }
+        frontmatter.status = nextStatus;
+        frontmatter.updatedAt = new Date().toISOString();
       });
     }
 
@@ -410,6 +1139,20 @@ export default class WorkTracePlugin extends Plugin {
     });
   }
 
+  private async setTaskStatus(item: WorkItem, status: WorkItemStatus): Promise<void> {
+    await this.updateFrontmatter(item.filePath, (frontmatter) => {
+      if (frontmatter.status !== status) {
+        frontmatter.statusHistory = [
+          ...this.statusHistoryValue(frontmatter.statusHistory),
+          { status, changedAt: new Date().toISOString() },
+        ];
+      }
+      frontmatter.status = status;
+      frontmatter.completed = status === "completed";
+      frontmatter.updatedAt = new Date().toISOString();
+    });
+  }
+
   private async setAllSyncErrors(): Promise<void> {
     for (const item of await this.loadItems()) {
       await this.updateFrontmatter(item.filePath, (frontmatter) => {
@@ -443,8 +1186,18 @@ class WorkTraceSettingTab extends PluginSettingTab {
       .setName("Task notes folder")
       .setDesc("Obsidian folder where WorkTrace stores one Markdown note per work item.")
       .addText((text) =>
-        text.setPlaceholder("WorkTrace/Tasks").setValue(this.plugin.settings.tasksFolder).onChange(async (value) => {
+        text.setPlaceholder("Tasks").setValue(this.plugin.settings.tasksFolder).onChange(async (value) => {
           this.plugin.settings.tasksFolder = value.trim() || DEFAULT_SETTINGS.tasksFolder;
+          await this.plugin.saveSettings();
+        }),
+      );
+
+    new Setting(containerEl)
+      .setName("Weekly notes folder")
+      .setDesc("Contains ISO-week folders with the weekly report and daily work logs.")
+      .addText((text) =>
+        text.setPlaceholder("Weeks").setValue(this.plugin.settings.weeksFolder).onChange(async (value) => {
+          this.plugin.settings.weeksFolder = value.trim() || DEFAULT_SETTINGS.weeksFolder;
           await this.plugin.saveSettings();
         }),
       );
@@ -517,6 +1270,48 @@ class WorkTraceSettingTab extends PluginSettingTab {
           await this.plugin.saveSettings();
         }),
       );
+
+    new Setting(containerEl)
+      .setName("Daily work-log reminder")
+      .setDesc("Remind you on weekdays at the selected local time. Runs while Obsidian is open and catches up later the same day.")
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.dailyLogReminderEnabled).onChange(async (enabled) => {
+          this.plugin.settings.dailyLogReminderEnabled = enabled;
+          await this.plugin.saveSettings();
+        }),
+      );
+
+    new Setting(containerEl)
+      .setName("Reminder time")
+      .setDesc("Weekdays only; defaults to 17:00.")
+      .addText((text) => {
+        text.inputEl.type = "time";
+        text.setValue(this.plugin.settings.dailyLogReminderTime).onChange(async (value) => {
+          if (!/^\d{2}:\d{2}$/.test(value)) return;
+          const [hour, minute] = value.split(":").map(Number);
+          if (hour > 23 || minute > 59) return;
+          this.plugin.settings.dailyLogReminderTime = value;
+          await this.plugin.saveSettings();
+        });
+      })
+      .addButton((button) => {
+        button.buttonEl.addClass("worktrace-notification-toggle");
+        button
+          .setButtonText(this.plugin.settings.useSystemNotifications
+            ? "Disable system notifications"
+            : "Enable system notifications")
+          .onClick(() => {
+            void this.plugin.toggleDailySystemNotifications()
+              .then(() => {
+                button.setButtonText(this.plugin.settings.useSystemNotifications
+                  ? "Disable system notifications"
+                  : "Enable system notifications");
+              })
+              .catch((error: unknown) =>
+                new Notice(`Could not update notification settings: ${error instanceof Error ? error.message : String(error)}`),
+              );
+          });
+      });
 
     new Setting(containerEl).addButton((button) =>
       button

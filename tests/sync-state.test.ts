@@ -2,7 +2,22 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { appendProgressEntry, decideCompletionSync } from "../src/model";
 import { bridgeExecutableInAppBundle, resolveBridgeExecutable } from "../src/bridge-path";
+import { findTaskMention, formatTaskLink } from "../src/task-links";
 import { join } from "path";
+import {
+  addDays,
+  appendSectionEntry,
+  appendUniqueSectionEntry,
+  buildDailyNote,
+  buildWeeklyReport,
+  extractSectionEntries,
+  getIsoWeek,
+  replaceManagedBlock,
+  shouldSendDailyLogReminder,
+  subtaskBlockId,
+  summarizePreviousWeek,
+  taskFileName,
+} from "../src/worklog";
 
 describe("completion synchronization", () => {
   it("pushes a local completion change when Reminders still has the sync baseline", () => {
@@ -29,6 +44,161 @@ describe("progress log", () => {
       appendProgressEntry(markdown, "Today — Made progress"),
       "# Task\n\n## Progress log\n\n- Today — Made progress\n- Created\n\n## Outcome\n\nDone",
     );
+  });
+
+  describe("weekly notes", () => {
+    it("calculates ISO weeks correctly across year boundaries", () => {
+      assert.deepEqual(getIsoWeek(new Date("2021-01-01T12:00:00")), {
+        key: "2020-W53",
+        start: "2020-12-28",
+        end: "2021-01-03",
+      });
+      assert.deepEqual(getIsoWeek(new Date("2026-12-08T12:00:00")), {
+        key: "2026-W50",
+        start: "2026-12-07",
+        end: "2026-12-13",
+      });
+    });
+
+    it("creates templates for a daily work note and a weekly report with a manual plan", () => {
+      const daily = buildDailyNote(new Date("2026-12-07T12:00:00"));
+      assert.match(daily, /type: worktrace-daily/);
+      assert.match(daily, /## Today's focus/);
+      assert.match(daily, /## Work log/);
+
+      const week = getIsoWeek(new Date("2026-12-07T12:00:00"));
+      const report = buildWeeklyReport(week, "- Finished the launch checklist");
+      assert.match(report, /## 上周工作内容总结/);
+      assert.match(report, /Finished the launch checklist/);
+      assert.match(report, /## 本周计划/);
+    });
+
+    it("does not duplicate daily entries when the same task is inserted twice", () => {
+      const initial = buildDailyNote(new Date("2026-12-07T12:00:00"));
+      const marker = "<!-- worktrace-task:task-id -->";
+      const entry = `- [[Tasks/task-id|Task]] ${marker}`;
+      const once = appendUniqueSectionEntry(initial, "## Today's focus", entry, marker);
+      const twice = appendUniqueSectionEntry(once, "## Today's focus", entry, marker);
+      assert.equal(extractSectionEntries(twice, "## Today's focus").length, 1);
+      assert.match(twice, /worktrace-task:task-id -->\n\n## Work log/);
+    });
+
+    it("uses a readable task title in the filename and sanitizes path characters", () => {
+      assert.equal(
+        taskFileName("Firmware V4 / 向前兼容: 适配", "12345678-90ab"),
+        "Firmware-V4-向前兼容-适配-12345678.md",
+      );
+    });
+
+    it("creates a stable Obsidian block reference for each subtask", () => {
+      assert.equal(
+        subtaskBlockId("12345678-90ab"),
+        "worktrace-subtask-12345678-90ab",
+      );
+    });
+
+    it("suggests task references after @ without treating email addresses as mentions", () => {
+      const line = "- Progress on @Firmware V4";
+      const mention = findTaskMention(line, line.length);
+      assert.deepEqual(mention, {
+        start: line.indexOf("@"),
+        query: "Firmware V4",
+      });
+      assert.equal(findTaskMention("name@example.com", "name@example.com".length), null);
+    });
+
+    it("formats parent and subtask references as Obsidian links", () => {
+      assert.equal(
+        formatTaskLink({
+          title: "MEC validation",
+          status: "In progress",
+          filePath: "Tasks/firmware-12345678.md",
+          parentTitle: "Firmware support",
+          blockId: "worktrace-subtask-abcdef",
+        }),
+        "[[Tasks/firmware-12345678#^worktrace-subtask-abcdef|Firmware support / MEC validation]]",
+      );
+    });
+
+    it("replaces only the managed subtask link block", () => {
+      const markdown = [
+        "# Parent",
+        "",
+        "## Subtasks",
+        "",
+        "<!-- worktrace-subtasks:start -->",
+        "<!-- worktrace-subtasks:end -->",
+        "",
+        "## Progress log",
+        "",
+        "- Created",
+      ].join("\n");
+      const updated = replaceManagedBlock(
+        markdown,
+        "## Subtasks",
+        "<!-- worktrace-subtasks:start -->",
+        "<!-- worktrace-subtasks:end -->",
+        "- [[Tasks/child-12345678|Child]] — In progress",
+      );
+      assert.match(updated, /\[\[Tasks\/child-12345678\|Child\]\] — In progress/);
+      assert.match(updated, /## Progress log\n\n- Created/);
+    });
+
+    it("advances dates without relying on fixed week numbers", () => {
+      assert.equal(addDays("2026-12-31", 1), "2027-01-01");
+    });
+
+    it("reminds once on weekdays after the configured local time", () => {
+      const mondayBefore = new Date(2026, 11, 7, 16, 59);
+      const mondayAfter = new Date(2026, 11, 7, 17, 0);
+      const saturdayAfter = new Date(2026, 11, 12, 18, 0);
+      assert.equal(shouldSendDailyLogReminder(mondayBefore, "17:00", ""), false);
+      assert.equal(shouldSendDailyLogReminder(mondayAfter, "17:00", ""), true);
+      assert.equal(shouldSendDailyLogReminder(mondayAfter, "17:00", "2026-12-07"), false);
+      assert.equal(shouldSendDailyLogReminder(saturdayAfter, "17:00", ""), false);
+      assert.equal(shouldSendDailyLogReminder(mondayAfter, "25:00", ""), false);
+    });
+
+    it("extracts work sections and creates a deterministic previous-week summary", () => {
+      const daily = [
+        "## Work log\n\n- Reviewed the design\n\n## Follow-up\n\n- Ask for approval",
+        "## Unplanned work / collaboration\n\n- Helped unblock deployment",
+      ];
+      assert.deepEqual(extractSectionEntries(daily[0], "## Work log"), ["Reviewed the design"]);
+      const week = getIsoWeek(new Date("2026-12-07T12:00:00"));
+      const summary = summarizePreviousWeek(week, daily, [], new Map());
+      assert.match(summary, /Reviewed the design/);
+      assert.match(summary, /Helped unblock deployment/);
+    });
+
+    it("summarizes completed tasks from the previous week", () => {
+      const week = getIsoWeek(new Date("2026-12-07T12:00:00"));
+      const item = {
+        id: "task-1",
+        title: "Ship release",
+        project: "Project A",
+        dueDate: "",
+        completed: true,
+        status: "completed" as const,
+        subtasks: [],
+        statusHistory: [{
+          status: "completed" as const,
+          changedAt: new Date(2026, 11, 3, 11, 0).toISOString(),
+        }],
+        reminderList: "",
+        reminderCalendarIdentifier: "",
+        linkedToReminder: false,
+        filePath: "Tasks/task-1.md",
+      };
+      const summary = summarizePreviousWeek(
+        week,
+        [],
+        [item],
+        new Map([[item.id, item.statusHistory]]),
+      );
+      assert.match(summary, /Ship release/);
+      assert.match(summary, /上周完成的任务/);
+    });
   });
 
   describe("bridge executable path", () => {

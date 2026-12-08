@@ -1,15 +1,17 @@
 import { App, Modal, Setting } from "obsidian";
+import { isWorkItemStatus, type WorkItemStatus } from "./model";
 
 export interface TaskInput {
   title: string;
   project: string;
   dueDate: string;
+  status: WorkItemStatus;
 }
-
 export class TaskModal extends Modal {
   private title = "";
   private project = "";
   private dueDate = "";
+  private status: WorkItemStatus = "planned";
 
   constructor(
     app: App,
@@ -20,8 +22,8 @@ export class TaskModal extends Modal {
     this.title = initial?.title ?? "";
     this.project = initial?.project ?? "";
     this.dueDate = initial?.dueDate ?? "";
+    this.status = initial?.status ?? "planned";
   }
-
   onOpen(): void {
     const { contentEl } = this;
     contentEl.createEl("h2", { text: this.initial ? "Edit work item" : "New work item" });
@@ -48,6 +50,20 @@ export class TaskModal extends Modal {
         text.setValue(this.dueDate).onChange((value) => (this.dueDate = value));
       });
 
+    new Setting(contentEl)
+      .setName("Status")
+      .addDropdown((dropdown) => {
+        dropdown
+          .addOption("planned", "Planned")
+          .addOption("in-progress", "In progress")
+          .addOption("waiting", "Waiting")
+          .addOption("completed", "Completed")
+          .setValue(this.status)
+          .onChange((value) => {
+            if (isWorkItemStatus(value)) this.status = value;
+          });
+      });
+
     new Setting(contentEl).addButton((button) =>
       button
         .setButtonText(this.initial ? "Save changes" : "Create item")
@@ -58,7 +74,7 @@ export class TaskModal extends Modal {
             this.contentEl.createEl("p", { text: "A title is required.", cls: "worktrace-error" });
             return;
           }
-          this.onSubmit({ title, project: this.project.trim(), dueDate: this.dueDate });
+          this.onSubmit({ title, project: this.project.trim(), dueDate: this.dueDate, status: this.status });
           this.close();
         }),
     );

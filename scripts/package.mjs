@@ -6,7 +6,7 @@ const output = join(root, "dist", "worktrace");
 
 await rm(join(root, "dist"), { recursive: true, force: true });
 await mkdir(output, { recursive: true });
-for (const file of ["main.js", "styles.css", "manifest.json"]) {
+for (const file of ["main.js", "styles.css", "manifest.json", "versions.json"]) {
   await cp(join(root, file), join(output, file));
 }
 await cp(

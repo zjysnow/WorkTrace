@@ -10,6 +10,8 @@ export interface WorkTraceViewActions {
   edit(item: WorkItem): Promise<void>;
   addProgress(item: WorkItem): Promise<void>;
   recreateReminder(item: WorkItem): Promise<void>;
+  addToToday(item: WorkItem): Promise<void>;
+  manageSubtasks(item: WorkItem): void;
 }
 
 export class WorkTraceView extends ItemView {
@@ -74,12 +76,13 @@ export class WorkTraceView extends ItemView {
     const checkbox = title.createEl("input", { type: "checkbox" });
     checkbox.checked = item.completed;
     checkbox.setAttribute("aria-label", item.completed ? "Reopen item" : "Complete item");
-    checkbox.addEventListener("change", () => void this.actions.toggleCompleted(item));
+    checkbox.addEventListener("change", () => this.run(this.actions.toggleCompleted(item)));
     title.createEl("strong", { text: item.title });
 
     const metadata = card.createDiv({ cls: "worktrace-item-meta" });
     if (item.project) metadata.createSpan({ text: item.project });
     if (item.dueDate) metadata.createSpan({ text: `Due ${item.dueDate}` });
+    metadata.createSpan({ text: this.statusLabel(item.status) });
     if (item.syncStatus === "missing") {
       metadata.createSpan({ text: "Reminder missing", cls: "worktrace-warning" });
     } else if (item.syncStatus === "error") {
@@ -90,18 +93,37 @@ export class WorkTraceView extends ItemView {
 
     const actions = card.createDiv({ cls: "worktrace-item-actions" });
     const edit = actions.createEl("button", { text: "Edit" });
-    edit.addEventListener("click", () => void this.actions.edit(item));
+    edit.addEventListener("click", () => this.run(this.actions.edit(item)));
     const progress = actions.createEl("button", { text: "Add progress" });
-    progress.addEventListener("click", () => void this.actions.addProgress(item));
+    progress.addEventListener("click", () => this.run(this.actions.addProgress(item)));
+    const addToToday = actions.createEl("button", { text: "Add to today" });
+    addToToday.addEventListener("click", () => this.run(this.actions.addToToday(item)));
+    const subtasks = actions.createEl("button", { text: "Subtasks" });
+    subtasks.addEventListener("click", () => this.actions.manageSubtasks(item));
     if (item.syncStatus === "missing") {
       const recreate = actions.createEl("button", { text: "Recreate reminder" });
-      recreate.addEventListener("click", () => void this.actions.recreateReminder(item));
+      recreate.addEventListener("click", () => this.run(this.actions.recreateReminder(item)));
     }
     const open = actions.createEl("button", { text: "Open note" });
     open.addEventListener("click", () => {
       void this.app.workspace.openLinkText(item.filePath, "", true).catch((error: unknown) => {
         new Notice(`Could not open task note: ${String(error)}`);
       });
+    });
+  }
+
+  private statusLabel(status: WorkItem["status"]): string {
+    return {
+      planned: "Planned",
+      "in-progress": "In progress",
+      waiting: "Waiting",
+      completed: "Completed",
+    }[status];
+  }
+
+  private run(action: Promise<void>): void {
+    void action.catch((error: unknown) => {
+      new Notice(`WorkTrace: ${error instanceof Error ? error.message : String(error)}`);
     });
   }
 }
