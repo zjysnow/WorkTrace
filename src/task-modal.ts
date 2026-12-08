@@ -1,0 +1,104 @@
+import { App, Modal, Setting } from "obsidian";
+
+export interface TaskInput {
+  title: string;
+  project: string;
+  dueDate: string;
+}
+
+export class TaskModal extends Modal {
+  private title = "";
+  private project = "";
+  private dueDate = "";
+
+  constructor(
+    app: App,
+    private readonly initial: TaskInput | undefined,
+    private readonly onSubmit: (input: TaskInput) => void,
+  ) {
+    super(app);
+    this.title = initial?.title ?? "";
+    this.project = initial?.project ?? "";
+    this.dueDate = initial?.dueDate ?? "";
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    contentEl.createEl("h2", { text: this.initial ? "Edit work item" : "New work item" });
+
+    new Setting(contentEl)
+      .setName("Title")
+      .addText((text) => {
+        text.setPlaceholder("What needs to be done?").setValue(this.title);
+        text.inputEl.focus();
+        text.onChange((value) => (this.title = value));
+      });
+
+    new Setting(contentEl)
+      .setName("Project")
+      .addText((text) =>
+        text.setPlaceholder("Optional project or area").setValue(this.project).onChange((value) => (this.project = value)),
+      );
+
+    new Setting(contentEl)
+      .setName("Due date")
+      .setDesc("Optional. Uses your local date.")
+      .addText((text) => {
+        text.inputEl.type = "date";
+        text.setValue(this.dueDate).onChange((value) => (this.dueDate = value));
+      });
+
+    new Setting(contentEl).addButton((button) =>
+      button
+        .setButtonText(this.initial ? "Save changes" : "Create item")
+        .setCta()
+        .onClick(() => {
+          const title = this.title.trim();
+          if (!title) {
+            this.contentEl.createEl("p", { text: "A title is required.", cls: "worktrace-error" });
+            return;
+          }
+          this.onSubmit({ title, project: this.project.trim(), dueDate: this.dueDate });
+          this.close();
+        }),
+    );
+  }
+}
+
+export interface ProgressInput {
+  text: string;
+}
+
+export class ProgressModal extends Modal {
+  private text = "";
+
+  constructor(app: App, private readonly onSubmit: (input: ProgressInput) => void) {
+    super(app);
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    contentEl.createEl("h2", { text: "Add progress update" });
+    new Setting(contentEl)
+      .setName("Progress")
+      .addTextArea((textarea) => {
+        textarea.setPlaceholder("What changed? What was the result or next step?");
+        textarea.inputEl.rows = 5;
+        textarea.onChange((value) => (this.text = value));
+      });
+    new Setting(contentEl).addButton((button) =>
+      button
+        .setButtonText("Add update")
+        .setCta()
+        .onClick(() => {
+          const text = this.text.trim();
+          if (!text) {
+            this.contentEl.createEl("p", { text: "A progress update is required.", cls: "worktrace-error" });
+            return;
+          }
+          this.onSubmit({ text });
+          this.close();
+        }),
+    );
+  }
+}

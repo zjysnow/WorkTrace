@@ -1,0 +1,52 @@
+.worktrace-view {
+  padding: 8px 12px 24px;
+}
+
+.worktrace-header,
+.worktrace-item-title,
+.worktrace-item-actions,
+.worktrace-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.worktrace-header {
+  justify-content: space-between;
+}
+
+.worktrace-header h2 {
+  margin: 0;
+}
+
+.worktrace-item {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  margin: 8px 0;
+  padding: 10px;
+}
+
+.worktrace-item-title strong {
+  overflow-wrap: anywhere;
+}
+
+.worktrace-item-meta {
+  color: var(--text-muted);
+  flex-wrap: wrap;
+  font-size: var(--font-smaller);
+  margin: 6px 0;
+}
+
+.worktrace-item-actions {
+  flex-wrap: wrap;
+}
+
+.worktrace-warning,
+.worktrace-error {
+  color: var(--text-error);
+}
+
+.worktrace-muted,
+.worktrace-empty {
+  color: var(--text-muted);
+}

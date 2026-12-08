@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleExecutable</key>
+  <string>WorkTraceBridge</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.worktrace.reminders-bridge</string>
+  <key>CFBundleName</key>
+  <string>WorkTraceBridge</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSRemindersFullAccessUsageDescription</key>
+  <string>WorkTrace synchronizes linked work items with Apple Reminders.</string>
+</dict>
+</plist>
