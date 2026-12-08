@@ -45,6 +45,18 @@ npm run build
 npm run package
 ```
 
+## 自动发布
+
+仓库的 GitHub Actions 会在推送与 `manifest.json` 版本一致的语义版本标签（例如 `0.2.15`）时，使用 macOS ARM64 runner 执行类型检查和测试、构建插件与 EventKit helper，并创建 GitHub Release。Release 会附上 Obsidian 标准文件、完整安装包和独立 helper 包。
+
+发布新版本前：
+
+1. 更新 `package.json`、`package-lock.json`、`manifest.json` 和 `versions.json` 中的版本。
+2. 本地运行 `npm run typecheck`、`npm test`、`npm run package`，提交并推送版本变更。
+3. 推送一个与 `manifest.json` 完全相同的 tag，例如 `0.2.15`；GitHub Actions 成功后会自动生成对应 Release。
+
+桥接程序目前由 macOS ARM64 runner 构建，使用 ad-hoc 签名，不做 Developer ID 公证；Intel Mac 和 Gatekeeper 首次运行限制尚未纳入自动发布流程。
+
 Obsidian 插件构建产物是根目录中的 `main.js`、`styles.css`，并与 `manifest.json` 一起安装。`npm run package` 会把插件文件与 `WorkTraceBridge.app` 放进 `dist/worktrace/`，可直接将该目录复制到 Vault 的 `.obsidian/plugins/` 下。桥接程序单独构建时生成在：
 
 ```text
