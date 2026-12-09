@@ -19,12 +19,17 @@ export interface ManagedDocumentEntry {
   id: string;
   section: string;
   label: string;
+  title?: string;
+  content?: string;
+  time?: string;
   urgency?: TaskUrgency;
   temporaryTaskId?: string;
   status?: WorkItemStatus;
 }
 
 export interface EditableManagedEntry extends ManagedDocumentEntry {
+  title: string;
+  content: string;
   text: string;
 }
 
@@ -102,7 +107,7 @@ export function getManagedEntry(markdown: string, entryId: string): EditableMana
     if (!entry) return undefined;
     const prefix = lines[index].slice(0, lines[index].indexOf(marker));
     const bullet = prefix.replace(/^(\s*[-*]\s+)/, "");
-    const text = [
+    const title = [
       bullet
         .trimEnd()
         .replace(/^\d{1,2}:\d{2}\s+—\s+/, "")
@@ -110,9 +115,15 @@ export function getManagedEntry(markdown: string, entryId: string): EditableMana
         .replace(/\s+(?:📌|🔄|⏳|✅)\s*$/u, "")
         .replace(/ — (?:🔴|🟠|🔵)\s+(?:高|中|低)紧急度\s+— /gu, " — ")
         .trimEnd(),
-      ...collectManagedContinuation(lines, index),
-    ].join("\n").trim();
-    return { ...entry, section, text };
+    ].join("").trim();
+    const content = collectManagedContinuation(lines, index).join("\n").trim();
+    return {
+      ...entry,
+      section,
+      title,
+      content,
+      text: content ? `${title}\n${content}` : title,
+    };
   }
   return undefined;
 }
@@ -125,42 +136,38 @@ function collectManagedContinuation(lines: string[], start: number): string[] {
   return continuation;
 }
 
-export function replaceManagedEntryText(markdown: string, entryId: string, text: string): string {
+export function replaceManagedEntryContent(markdown: string, entryId: string, content: string): string {
   const lines = markdown.split(/\r?\n/);
   const marker = `<!-- worktrace-entry:${entryId} -->`;
   const start = lines.findIndex((line) => line.includes(marker));
   if (start < 0) return markdown;
-  const current = getManagedEntry(markdown, entryId);
-  if (!current) return markdown;
-  const prefixMatch = lines[start].match(/^(\s*[-*]\s+)(\d{1,2}:\d{2}\s+—\s+)?/);
-  if (!prefixMatch) return markdown;
-  const bullet = prefixMatch[1];
-  const timePrefix = prefixMatch[2] ?? "";
-  const originalPrefix = lines[start].slice(0, lines[start].indexOf(marker));
-  const statusIcon = current.temporaryTaskId && current.status
-    ? taskStatusIcon(current.status)
-    : originalPrefix.match(/\s+(📌|🔄|⏳|✅)(?=\s*(?:🔴|🟠|🔵)?\s*$)/u)?.[1];
-  const urgencyIcon = current.urgency
-    ? taskUrgencyIcon(current.urgency)
-    : originalPrefix.match(/\s+(🔴|🟠|🔵)\s*$/u)?.[1];
-  const metadata = [...lines[start].matchAll(/<!--.*?-->/g)]
-    .map((match) => match[0])
-    .filter((comment) => comment !== marker);
-  const newLines = text.trim().split(/\r?\n/);
-  const content = `${bullet}${timePrefix}${newLines[0]}${statusIcon ? ` ${statusIcon}` : ""}${urgencyIcon ? ` ${urgencyIcon}` : ""} ${marker}${metadata.length ? ` ${metadata.join(" ")}` : ""}`;
-  const replacement = [
-    content,
-    ...newLines.slice(1).map((line) => `  ${line}`),
-  ];
   const end = start + 1 + collectManagedContinuation(lines, start).length;
-  lines.splice(start, end - start, ...replacement);
+  const replacement = content.trim()
+    ? content.trim().split(/\r?\n/).map((line) => `  ${line}`)
+    : [];
+  lines.splice(start + 1, end - start - 1, ...replacement);
   return lines.join("\n");
 }
 
-export function appendManagedEntryText(markdown: string, entryId: string, text: string): string {
-  const entry = getManagedEntry(markdown, entryId);
-  if (!entry || !text.trim()) return markdown;
-  return replaceManagedEntryText(markdown, entryId, `${entry.text}\n${text.trim()}`);
+export function formatDailyWorkEntry(
+  title: string,
+  content: string,
+  timestamp: string,
+  entryId: string,
+  options: {
+    temporary?: boolean;
+    status?: WorkItemStatus;
+    urgency?: TaskUrgency;
+  } = {},
+): string {
+  const marker = `<!-- worktrace-entry:${entryId} -->`;
+  const statusIcon = options.status ? ` ${taskStatusIcon(options.status)}` : "";
+  const urgencyIcon = options.urgency ? ` ${taskUrgencyIcon(options.urgency)}` : "";
+  const taskMetadata = options.temporary && options.status
+    ? ` <!-- worktrace-temp-task:${entryId} --> <!-- worktrace-temp-status:${options.status} -->`
+    : "";
+  const contentLines = content.trim() ? content.trim().split(/\r?\n/) : [];
+  return `- ${timestamp} — ${title}${statusIcon}${urgencyIcon} ${marker}${taskMetadata}${contentLines.map((line) => `\n  ${line}`).join("")}`;
 }
 
 export function ensureTemporaryTaskIndicators(markdown: string): string {
@@ -381,7 +388,12 @@ export function temporaryWorkCarryForward(
       currentTaskIds.has(entry.temporaryTaskId) ||
       removedIds.has(entry.temporaryTaskId)
     ) continue;
-    candidates.set(entry.temporaryTaskId, entry);
+    const details = getManagedEntry(previousMarkdown, entry.id);
+    candidates.set(entry.temporaryTaskId, {
+      ...entry,
+      title: details?.title,
+      content: details?.content,
+    });
   }
   return [...candidates.values()];
 }

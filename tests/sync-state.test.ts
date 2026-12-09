@@ -22,21 +22,21 @@ import {
 import { join } from "path";
 import {
   addDays,
-  appendManagedEntryText,
   appendSectionEntry,
   appendUniqueSectionEntry,
   buildDailyNote,
   buildWeeklyReport,
   extractSectionEntries,
   ensureActionCodeBlock,
+  formatDailyWorkEntry,
   ensureTemporaryTaskIndicators,
   getIsoWeek,
   getManagedEntry,
   listManagedEntries,
   localizeDailyHeadings,
+  replaceManagedEntryContent,
   removeManagedEntry,
   replaceManagedBlock,
-  replaceManagedEntryText,
   removeDailyWorkProgress,
   removedTemporaryTaskIds,
   setManagedEntryStatus,
@@ -235,7 +235,7 @@ describe("progress log", () => {
       );
     });
 
-    it("edits managed daily entries while preserving timestamps and task metadata", () => {
+    it("manages daily entries as separate titles and content", () => {
       const note = [
         "## 工作记录",
         "",
@@ -250,14 +250,16 @@ describe("progress log", () => {
         id: "abc123",
         section: "工作记录",
         label: "13:19 — [[Tasks/task|Task]] Old text",
+        title: "[[Tasks/task|Task]] Old text",
+        content: "More details",
         text: "[[Tasks/task|Task]] Old text\nMore details",
       });
       assert.equal(
-        replaceManagedEntryText(note, "abc123", "[[Tasks/task|Task]] Updated\nSecond line"),
+        replaceManagedEntryContent(note, "abc123", "Second line"),
         [
           "## 工作记录",
           "",
-          "- 13:19 — [[Tasks/task|Task]] Updated <!-- worktrace-entry:abc123 -->",
+          "- 13:19 — [[Tasks/task|Task]] Old text <!-- worktrace-entry:abc123 -->",
           "  Second line",
           "",
           "## 临时工作与协作",
@@ -269,25 +271,27 @@ describe("progress log", () => {
         id: "def456",
         section: "临时工作与协作",
         label: "13:20 — Temporary item",
+        title: "Temporary item",
+        content: "",
         urgency: "high",
         temporaryTaskId: "def456",
         status: "in-progress",
         text: "Temporary item",
       });
       assert.match(
-        replaceManagedEntryText(note, "def456", "Revised temporary item\nSecond detail"),
-        /- 13:20 — Revised temporary item 🔄 🔴 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:def456 --> <!-- worktrace-temp-status:in-progress -->\n  Second detail/,
+        replaceManagedEntryContent(note, "def456", "Second detail"),
+        /- 13:20 — Temporary item 🔄 🔴 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:def456 --> <!-- worktrace-temp-status:in-progress -->\n  Second detail/,
       );
     });
 
-    it("appends follow-up text to the original managed daily entry", () => {
+    it("edits the content without changing the existing daily entry title", () => {
       const note = [
         "## 工作记录",
         "",
         "- 13:19 — Existing work <!-- worktrace-entry:abc123 -->",
       ].join("\n");
       assert.equal(
-        appendManagedEntryText(note, "abc123", "Additional detail\nNext step"),
+        replaceManagedEntryContent(note, "abc123", "Additional detail\nNext step"),
         [
           "## 工作记录",
           "",
@@ -295,6 +299,19 @@ describe("progress log", () => {
           "  Additional detail",
           "  Next step",
         ].join("\n"),
+      );
+    });
+
+    it("creates daily entries with separate title, content, status, and urgency", () => {
+      assert.equal(
+        formatDailyWorkEntry(
+          "[[Tasks/Firmware|Firmware task]]",
+          "Designed the interface\nReviewed configuration",
+          "13:45",
+          "abc123",
+          { temporary: true, status: "waiting", urgency: "high" },
+        ),
+        "- 13:45 — [[Tasks/Firmware|Firmware task]] ⏳ 🔴 <!-- worktrace-entry:abc123 --> <!-- worktrace-temp-task:abc123 --> <!-- worktrace-temp-status:waiting -->\n  Designed the interface\n  Reviewed configuration",
       );
     });
 
@@ -366,6 +383,7 @@ describe("progress log", () => {
       const previous = [
         "## 临时工作与协作",
         "- 09:00 — Active <!-- worktrace-entry:abc123 --> <!-- worktrace-temp-task:abc123 --> <!-- worktrace-temp-status:in-progress -->",
+        "  carried context",
         "- 10:00 — Already here <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:def456 --> <!-- worktrace-temp-status:waiting -->",
         "- 11:00 — Removed <!-- worktrace-entry:ace456 --> <!-- worktrace-temp-task:ace456 --> <!-- worktrace-temp-status:waiting -->",
         "- 12:00 — Completed <!-- worktrace-entry:bcd123 --> <!-- worktrace-temp-task:bcd123 --> <!-- worktrace-temp-status:completed -->",
@@ -380,6 +398,8 @@ describe("progress log", () => {
       assert.deepEqual(carry.map(({ temporaryTaskId, status }) => ({ temporaryTaskId, status })), [
         { temporaryTaskId: "abc123", status: "in-progress" },
       ]);
+      assert.equal(carry[0].title, "Active");
+      assert.equal(carry[0].content, "carried context");
       assert.equal(temporaryTaskSection("waiting"), "## 临时工作与协作");
     });
 

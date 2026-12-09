@@ -153,26 +153,38 @@ export class ProgressModal extends Modal {
 
 export class TextEntryModal extends Modal {
   private textareaEl!: HTMLTextAreaElement;
+  private activeTextEl!: HTMLInputElement | HTMLTextAreaElement;
+  private suggestionsInputEl!: HTMLInputElement | HTMLTextAreaElement;
   private suggestionsEl!: HTMLElement;
   private suggestionsRequest = 0;
   private urgency: TaskUrgency = "medium";
   private status: WorkItemStatus = "in-progress";
+  private entryTitle = "";
 
   constructor(
     app: App,
     private readonly title: string,
     private readonly placeholder: string,
     private readonly submitLabel: string,
-    private readonly onSubmit: (text: string, urgency: TaskUrgency, status: WorkItemStatus) => void,
+    private readonly onSubmit: (
+      text: string,
+      urgency: TaskUrgency,
+      status: WorkItemStatus,
+      title?: string,
+    ) => void,
     private readonly loadTaskSuggestions?: () => Promise<TaskLinkSuggestion[]>,
     private readonly includeUrgency = false,
     private readonly initialText = "",
     initialUrgency: TaskUrgency = "medium",
     initialStatus: WorkItemStatus = "in-progress",
+    private readonly includeTitleField = false,
+    initialTitle = "",
+    private readonly allowEmptyText = false,
   ) {
     super(app);
     this.urgency = initialUrgency;
     this.status = initialStatus;
+    this.entryTitle = initialTitle;
   }
 
   onOpen(): void {
@@ -205,6 +217,25 @@ export class TextEntryModal extends Modal {
             });
         });
     }
+    if (this.includeTitleField) {
+      new Setting(contentEl)
+        .setName("标题")
+        .addText((text) => {
+          text
+            .setPlaceholder("填写工作标题")
+            .setValue(this.entryTitle)
+            .onChange((value) => (this.entryTitle = value));
+          text.inputEl.addEventListener("input", () => {
+            this.activeTextEl = text.inputEl;
+            void this.refreshTaskSuggestions().catch((error: unknown) =>
+              new Notice(`Could not load task references: ${error instanceof Error ? error.message : String(error)}`),
+            );
+          });
+        });
+    }
+    if (this.includeTitleField || this.allowEmptyText) {
+      contentEl.createEl("label", { text: "内容", cls: "worktrace-entry-content-label" });
+    }
     this.textareaEl = contentEl.createEl("textarea", {
       cls: "worktrace-entry-textarea",
       attr: {
@@ -214,7 +245,9 @@ export class TextEntryModal extends Modal {
       },
     });
     this.textareaEl.value = this.initialText;
+    this.activeTextEl = this.textareaEl;
     this.textareaEl.addEventListener("input", () => {
+      this.activeTextEl = this.textareaEl;
       void this.refreshTaskSuggestions().catch((error: unknown) =>
         new Notice(`Could not load task references: ${error instanceof Error ? error.message : String(error)}`),
       );
@@ -226,11 +259,16 @@ export class TextEntryModal extends Modal {
     const submit = actions.createEl("button", { text: this.submitLabel, cls: "mod-cta" });
     submit.addEventListener("click", () => {
       const value = this.textareaEl.value.trim();
-      if (!value) {
+      const title = this.entryTitle.trim();
+      if (!value && !this.allowEmptyText && !this.includeTitleField) {
         new Notice("内容不能为空。");
         return;
       }
-      this.onSubmit(value, this.urgency, this.status);
+      if (this.includeTitleField && !title) {
+        new Notice("标题不能为空。");
+        return;
+      }
+      this.onSubmit(value, this.urgency, this.status, this.includeTitleField ? title : undefined);
       this.close();
     });
     this.textareaEl.focus();
@@ -239,8 +277,9 @@ export class TextEntryModal extends Modal {
   private async refreshTaskSuggestions(): Promise<void> {
     if (!this.loadTaskSuggestions) return;
     const requestId = ++this.suggestionsRequest;
-    const cursor = this.textareaEl.selectionStart;
-    const beforeCursor = this.textareaEl.value.slice(0, cursor);
+    const inputEl = this.activeTextEl;
+    const cursor = inputEl.selectionStart ?? inputEl.value.length;
+    const beforeCursor = inputEl.value.slice(0, cursor);
     const lineStart = beforeCursor.lastIndexOf("\n") + 1;
     const mention = findTaskMention(beforeCursor.slice(lineStart), cursor - lineStart);
     if (!mention) {
@@ -252,6 +291,7 @@ export class TextEntryModal extends Modal {
     const query = mention.query.trim().toLocaleLowerCase();
     const tasks = await this.loadTaskSuggestions();
     if (requestId !== this.suggestionsRequest) return;
+    this.suggestionsInputEl = inputEl;
     const suggestions = (query
       ? tasks.filter((task) =>
           `${task.parentTitle ?? ""} ${task.title}`.toLocaleLowerCase().includes(query)
@@ -274,12 +314,15 @@ export class TextEntryModal extends Modal {
       option.addEventListener("mousedown", (event) => event.preventDefault());
       option.addEventListener("click", () => {
         const start = lineStart + mention.start;
-        const value = this.textareaEl.value;
+        const input = this.suggestionsInputEl;
+        const value = input.value;
         const replacement = `${formatTaskLink(suggestion)} `;
-        this.textareaEl.value = `${value.slice(0, start)}${replacement}${value.slice(cursor)}`;
+        input.value = `${value.slice(0, start)}${replacement}${value.slice(cursor)}`;
+        if (input !== this.textareaEl) this.entryTitle = input.value;
+        if (input === this.textareaEl) this.textareaEl.focus();
+        else input.focus();
         const nextCursor = start + replacement.length;
-        this.textareaEl.setSelectionRange(nextCursor, nextCursor);
-        this.textareaEl.focus();
+        input.setSelectionRange(nextCursor, nextCursor);
         this.suggestionsEl.empty();
         this.suggestionsEl.hide();
       });
@@ -291,6 +334,9 @@ export interface ManagedDocumentEntry {
   id: string;
   section: string;
   label: string;
+  title?: string;
+  content?: string;
+  time?: string;
   urgency?: TaskUrgency;
   temporaryTaskId?: string;
   status?: WorkItemStatus;
@@ -306,8 +352,7 @@ export class DocumentEntryManagerModal extends Modal {
     private readonly remove: (entry: ManagedDocumentEntry) => Promise<void>,
     private readonly updateUrgency?: (entry: ManagedDocumentEntry, urgency: TaskUrgency) => Promise<void>,
     private readonly updateStatus?: (entry: ManagedDocumentEntry, status: WorkItemStatus) => Promise<void>,
-    private readonly append?: (entry: ManagedDocumentEntry) => void,
-    private readonly edit?: (entry: ManagedDocumentEntry) => void,
+    private readonly editContent?: (entry: ManagedDocumentEntry) => void,
   ) {
     super(app);
   }
@@ -332,15 +377,13 @@ export class DocumentEntryManagerModal extends Modal {
       const row = this.listEl.createDiv({ cls: "worktrace-entry-manager-row" });
       const content = row.createDiv({ cls: "worktrace-entry-manager-content" });
       content.createEl("strong", { text: entry.section });
-      content.createEl("div", { text: entry.label });
+      if (entry.time) content.createSpan({ text: entry.time, cls: "worktrace-item-meta" });
+      content.createEl("div", { text: entry.title ?? entry.label, cls: "worktrace-entry-manager-title" });
+      if (entry.content) content.createEl("div", { text: entry.content, cls: "worktrace-entry-manager-body" });
       const actions = row.createDiv({ cls: "worktrace-entry-manager-actions" });
-      if (this.append) {
-        const append = actions.createEl("button", { text: "追加" });
-        append.addEventListener("click", () => this.append?.(entry));
-      }
-      if (this.edit) {
-        const edit = actions.createEl("button", { text: "编辑" });
-        edit.addEventListener("click", () => this.edit?.(entry));
+      if (this.editContent) {
+        const editContent = actions.createEl("button", { text: "编辑内容" });
+        editContent.addEventListener("click", () => this.editContent?.(entry));
       }
       if (entry.temporaryTaskId && this.updateStatus) {
         const statusSelect = actions.createEl("select", {
