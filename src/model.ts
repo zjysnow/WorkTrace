@@ -5,6 +5,7 @@ export interface WorkItem {
   title: string;
   project: string;
   dueDate: string;
+  urgency: TaskUrgency;
   completed: boolean;
   status: WorkItemStatus;
   statusHistory: StatusHistoryEntry[];
@@ -22,6 +23,7 @@ export interface WorkItem {
 export interface WorkSubtask {
   id: string;
   title: string;
+  urgency: TaskUrgency;
   status: WorkItemStatus;
   completed: boolean;
   details: string;
@@ -29,6 +31,23 @@ export interface WorkSubtask {
 }
 
 export type WorkItemStatus = "planned" | "in-progress" | "waiting" | "completed";
+export type TaskUrgency = "high" | "medium" | "low";
+
+export function isTaskUrgency(value: string): value is TaskUrgency {
+  return value === "high" || value === "medium" || value === "low";
+}
+
+export function taskUrgencyValue(value: unknown): TaskUrgency {
+  return typeof value === "string" && isTaskUrgency(value) ? value : "medium";
+}
+
+export function taskUrgencyLabel(urgency: TaskUrgency): string {
+  return {
+    high: "高紧急度",
+    medium: "中紧急度",
+    low: "低紧急度",
+  }[urgency];
+}
 
 export interface StatusHistoryEntry {
   status: WorkItemStatus;

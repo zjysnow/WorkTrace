@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { appendProgressEntry, decideCompletionSync, getTaskMarkdown } from "../src/model";
+import {
+  appendProgressEntry,
+  decideCompletionSync,
+  getTaskMarkdown,
+  taskUrgencyLabel,
+  taskUrgencyValue,
+} from "../src/model";
 import { bridgeExecutableInAppBundle, resolveBridgeExecutable } from "../src/bridge-path";
 import { compareVersions, helperUpdateAvailable, parseHelperRelease, sha256Hex } from "../src/helper-release";
 import {
@@ -155,6 +161,14 @@ describe("progress log", () => {
       );
     });
 
+    it("uses medium urgency for legacy/invalid values and has labels for all three levels", () => {
+      assert.equal(taskUrgencyValue(undefined), "medium");
+      assert.equal(taskUrgencyValue("invalid"), "medium");
+      assert.equal(taskUrgencyLabel("high"), "高紧急度");
+      assert.equal(taskUrgencyLabel("medium"), "中紧急度");
+      assert.equal(taskUrgencyLabel("low"), "低紧急度");
+    });
+
     it("creates a stable Obsidian block reference for each subtask", () => {
       assert.equal(
         subtaskBlockId("12345678-90ab"),
@@ -230,12 +244,14 @@ describe("progress log", () => {
         title: "Firmware support",
         project: "Firmware",
         dueDate: "",
+        urgency: "high" as const,
         completed: false,
         status: "in-progress" as const,
         subtasks: [
           {
             id: "child-1",
             title: "MEC validation",
+            urgency: "high" as const,
             status: "in-progress" as const,
             completed: false,
             details: "",
@@ -244,6 +260,7 @@ describe("progress log", () => {
           {
             id: "child-2",
             title: "Update docs",
+            urgency: "low" as const,
             status: "planned" as const,
             completed: false,
             details: "",
@@ -331,6 +348,7 @@ describe("progress log", () => {
         title: "Ship release",
         project: "Project A",
         dueDate: "",
+        urgency: "medium" as const,
         completed: true,
         status: "completed" as const,
         subtasks: [],

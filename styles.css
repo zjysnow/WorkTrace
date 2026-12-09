@@ -2,6 +2,11 @@
   padding: 8px 12px 24px;
 }
 
+.worktrace-dashboard-urgency-cell {
+  justify-self: center;
+  text-align: center;
+}
+
 .worktrace-header,
 .worktrace-item-title,
 .worktrace-item-actions,
@@ -30,6 +35,36 @@
 
 .worktrace-item-title strong {
   overflow-wrap: anywhere;
+}
+
+.worktrace-urgency-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  font-size: 0.9em;
+  line-height: 1;
+}
+
+.worktrace-urgency-high {
+  color: var(--text-error, #d9534f);
+}
+
+.worktrace-urgency-medium {
+  color: var(--text-warning, #e0a526);
+}
+
+.worktrace-urgency-low {
+  color: var(--text-accent, #4a90e2);
+}
+
+.worktrace-urgency-label {
+  align-items: center;
+  display: inline-flex;
+  gap: 5px;
+  margin-right: 4px;
+}
+
+.worktrace-urgency-label .worktrace-urgency-icon {
+  color: inherit;
 }
 
 .worktrace-item-meta {
@@ -64,7 +99,7 @@
   border-bottom: 1px solid var(--background-modifier-border);
   display: grid;
   gap: 16px;
-  grid-template-columns: minmax(0, 1fr) minmax(120px, 160px) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 160px) 28px auto;
   padding: 8px 0;
 }
 

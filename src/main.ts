@@ -21,6 +21,8 @@ import {
   formatLocalDate,
   getTaskMarkdown,
   isWorkItemStatus,
+  taskUrgencyLabel,
+  taskUrgencyValue,
   type BridgeRequest,
   type Reminder,
   type ReminderList,
@@ -28,6 +30,7 @@ import {
   type WorkItem,
   type WorkItemStatus,
   type WorkSubtask,
+  type TaskUrgency,
   type WorkTraceSettings,
 } from "./model";
 import { EventKitBridge } from "./bridge";
@@ -451,6 +454,7 @@ export default class WorkTracePlugin extends Plugin {
     const subtask: WorkSubtask = {
       id: crypto.randomUUID(),
       title: input.title,
+      urgency: input.urgency,
       status: input.status,
       completed: input.status === "completed",
       details: input.details,
@@ -480,6 +484,7 @@ export default class WorkTracePlugin extends Plugin {
         return {
           ...current,
           title: input.title,
+          urgency: input.urgency,
           status: input.status,
           completed: input.status === "completed",
           details: input.details,
@@ -588,7 +593,13 @@ export default class WorkTracePlugin extends Plugin {
   }
 
   private async createItem(
-    input: { title: string; project: string; dueDate: string; status: WorkItemStatus },
+    input: {
+      title: string;
+      project: string;
+      dueDate: string;
+      status: WorkItemStatus;
+      urgency: TaskUrgency;
+    },
     addToToday = false,
   ): Promise<void> {
     const folder = normalizePath(this.settings.tasksFolder.trim());
@@ -603,6 +614,7 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.title = input.title;
       frontmatter.project = input.project;
       frontmatter.dueDate = input.dueDate;
+      frontmatter.urgency = input.urgency;
       frontmatter.status = input.status;
       frontmatter.completed = input.status === "completed";
       frontmatter.statusHistory = [{
@@ -630,12 +642,19 @@ export default class WorkTracePlugin extends Plugin {
 
   private async updateItem(
     item: WorkItem,
-    input: { title: string; project: string; dueDate: string; status: WorkItemStatus },
+    input: {
+      title: string;
+      project: string;
+      dueDate: string;
+      status: WorkItemStatus;
+      urgency: TaskUrgency;
+    },
   ): Promise<void> {
     await this.updateFrontmatter(item.filePath, (frontmatter) => {
       frontmatter.title = input.title;
       frontmatter.project = input.project;
       frontmatter.dueDate = input.dueDate;
+      frontmatter.urgency = input.urgency;
       if (frontmatter.status !== input.status) {
         frontmatter.statusHistory = [
           ...this.statusHistoryValue(frontmatter.statusHistory),
@@ -769,6 +788,7 @@ export default class WorkTracePlugin extends Plugin {
       const subtask: WorkSubtask = {
         id,
         title,
+        urgency: taskUrgencyValue(frontmatter.urgency),
         status,
         completed: status === "completed",
         details: this.legacySubtaskDetails(contents),
@@ -904,6 +924,12 @@ export default class WorkTracePlugin extends Plugin {
         text: this.statusLabel(item.status),
         cls: "worktrace-dashboard-status worktrace-dashboard-status-cell",
       });
+      row.createSpan({
+        text: this.urgencyIcon(item.urgency),
+        cls: `worktrace-urgency-icon worktrace-urgency-${item.urgency}`,
+        attr: { "aria-label": this.urgencyLabel(item.urgency) },
+        title: this.urgencyLabel(item.urgency),
+      });
       const actions = row.createDiv({ cls: "worktrace-item-actions" });
       const edit = actions.createEl("button", { text: "Edit" });
       edit.addEventListener("click", () => this.openEditModal(item, refreshDashboard));
@@ -922,6 +948,13 @@ export default class WorkTracePlugin extends Plugin {
     const item = (await this.loadItems()).find((task) => task.filePath === filePath);
     if (!item) return;
     element.addClass("worktrace-document-actions");
+    const urgency = element.createSpan({
+      cls: `worktrace-urgency-label worktrace-urgency-${item.urgency}`,
+      attr: { "aria-label": this.urgencyLabel(item.urgency) },
+      title: this.urgencyLabel(item.urgency),
+    });
+    urgency.createSpan({ text: "●", cls: "worktrace-urgency-icon" });
+    urgency.createSpan({ text: this.urgencyLabel(item.urgency) });
 
     const addSubtask = element.createEl("button", { text: "添加子任务" });
     addSubtask.addEventListener("click", () => this.openSubtaskManager(item));
@@ -1160,6 +1193,7 @@ export default class WorkTracePlugin extends Plugin {
         title: subtask.title,
         project: parent.project,
         dueDate: parent.dueDate,
+        urgency: subtask.urgency,
         completed: subtask.completed,
         status: subtask.status,
         statusHistory: subtask.statusHistory,
@@ -1227,6 +1261,14 @@ export default class WorkTracePlugin extends Plugin {
     }[status];
   }
 
+  private urgencyIcon(urgency: TaskUrgency): string {
+    return { high: "●", medium: "●", low: "●" }[taskUrgencyValue(urgency)];
+  }
+
+  private urgencyLabel(urgency: TaskUrgency): string {
+    return taskUrgencyLabel(urgency);
+  }
+
   private async updateFrontmatter(
     filePath: string,
     update: (frontmatter: Record<string, unknown>) => void,
@@ -1249,11 +1291,13 @@ export default class WorkTracePlugin extends Plugin {
       if (taskParentId || file.path.startsWith(`${folder}/.archive/`)) continue;
       const completed = frontmatter.completed === true || frontmatter.status === "completed";
       const status = this.workItemStatusValue(frontmatter.status, completed);
+      const urgency = taskUrgencyValue(frontmatter.urgency);
       items.push({
         id: frontmatter.worktraceId,
         title: frontmatter.title,
         project: this.stringValue(frontmatter.project),
         dueDate: this.stringValue(frontmatter.dueDate),
+        urgency,
         completed,
         status,
         subtasks: this.subtasksValue(frontmatter.subtasks),
@@ -1289,6 +1333,7 @@ export default class WorkTracePlugin extends Plugin {
       return [{
         id,
         title,
+        urgency: taskUrgencyValue(candidate.urgency),
         status: this.workItemStatusValue(candidate.status, completed),
         completed,
         details: this.stringValue(candidate.details),

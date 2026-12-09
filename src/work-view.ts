@@ -1,5 +1,5 @@
 import { ItemView, Notice, WorkspaceLeaf } from "obsidian";
-import type { WorkItem } from "./model";
+import { taskUrgencyLabel, type WorkItem } from "./model";
 
 export const WORKTRACE_VIEW_TYPE = "worktrace-board";
 
@@ -77,6 +77,12 @@ export class WorkTraceView extends ItemView {
     checkbox.checked = item.completed;
     checkbox.setAttribute("aria-label", item.completed ? "Reopen item" : "Complete item");
     checkbox.addEventListener("change", () => this.run(this.actions.toggleCompleted(item)));
+    title.createSpan({
+      text: "●",
+      cls: `worktrace-urgency-icon worktrace-urgency-${item.urgency}`,
+      attr: { "aria-label": taskUrgencyLabel(item.urgency) },
+      title: taskUrgencyLabel(item.urgency),
+    });
     title.createEl("strong", { text: item.title });
 
     const metadata = card.createDiv({ cls: "worktrace-item-meta" });

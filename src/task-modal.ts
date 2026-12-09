@@ -1,5 +1,5 @@
 import { App, Modal, Notice, Setting } from "obsidian";
-import { isWorkItemStatus, type WorkItemStatus } from "./model";
+import { isTaskUrgency, isWorkItemStatus, type TaskUrgency, type WorkItemStatus } from "./model";
 import { findTaskMention, formatTaskLink } from "./task-links";
 import type { TaskLinkSuggestion } from "./task-links";
 
@@ -8,6 +8,7 @@ export interface TaskInput {
   project: string;
   dueDate: string;
   status: WorkItemStatus;
+  urgency: TaskUrgency;
 }
 
 export class TaskModal extends Modal {
@@ -15,6 +16,7 @@ export class TaskModal extends Modal {
   private project = "";
   private dueDate = "";
   private status: WorkItemStatus = "planned";
+  private urgency: TaskUrgency = "medium";
 
   constructor(
     app: App,
@@ -27,6 +29,7 @@ export class TaskModal extends Modal {
     this.project = initial?.project ?? "";
     this.dueDate = initial?.dueDate ?? "";
     this.status = initial?.status ?? defaultStatus;
+    this.urgency = initial?.urgency ?? "medium";
   }
 
   onOpen(): void {
@@ -69,6 +72,19 @@ export class TaskModal extends Modal {
           });
       });
 
+    new Setting(contentEl)
+      .setName("Urgency")
+      .addDropdown((dropdown) => {
+        dropdown
+          .addOption("high", "高")
+          .addOption("medium", "中")
+          .addOption("low", "低")
+          .setValue(this.urgency)
+          .onChange((value) => {
+            if (isTaskUrgency(value)) this.urgency = value;
+          });
+      });
+
     new Setting(contentEl).addButton((button) =>
       button
         .setButtonText(this.initial ? "Save changes" : "Create item")
@@ -79,7 +95,13 @@ export class TaskModal extends Modal {
             this.contentEl.createEl("p", { text: "A title is required.", cls: "worktrace-error" });
             return;
           }
-          this.onSubmit({ title, project: this.project.trim(), dueDate: this.dueDate, status: this.status });
+          this.onSubmit({
+            title,
+            project: this.project.trim(),
+            dueDate: this.dueDate,
+            status: this.status,
+            urgency: this.urgency,
+          });
           this.close();
         }),
     );

@@ -1,5 +1,12 @@
 import { App, Modal, Notice, Setting } from "obsidian";
-import { isWorkItemStatus, type WorkItemStatus, type WorkSubtask } from "./model";
+import {
+  isTaskUrgency,
+  isWorkItemStatus,
+  taskUrgencyLabel,
+  type TaskUrgency,
+  type WorkItemStatus,
+  type WorkSubtask,
+} from "./model";
 
 export interface SubtaskModalActions {
   load(): Promise<WorkSubtask[]>;
@@ -13,12 +20,14 @@ export interface SubtaskModalActions {
 export interface SubtaskInput {
   title: string;
   status: WorkItemStatus;
+  urgency: TaskUrgency;
   details: string;
 }
 
 export class SubtaskEditModal extends Modal {
   private title: string;
   private status: WorkItemStatus;
+  private urgency: TaskUrgency;
   private details: string;
 
   constructor(
@@ -29,6 +38,7 @@ export class SubtaskEditModal extends Modal {
     super(app);
     this.title = initial?.title ?? "";
     this.status = initial?.status ?? "planned";
+    this.urgency = initial?.urgency ?? "medium";
     this.details = initial?.details ?? "";
   }
 
@@ -59,6 +69,19 @@ export class SubtaskEditModal extends Modal {
       });
 
     new Setting(contentEl)
+      .setName("Urgency")
+      .addDropdown((dropdown) => {
+        dropdown
+          .addOption("high", "高")
+          .addOption("medium", "中")
+          .addOption("low", "低")
+          .setValue(this.urgency)
+          .onChange((value) => {
+            if (isTaskUrgency(value)) this.urgency = value;
+          });
+      });
+
+    new Setting(contentEl)
       .setName("Progress / details")
       .addTextArea((textarea) => {
         textarea.setPlaceholder("Add context or progress details");
@@ -76,7 +99,12 @@ export class SubtaskEditModal extends Modal {
             contentEl.createEl("p", { text: "A title is required.", cls: "worktrace-error" });
             return;
           }
-          this.onSubmit({ title, status: this.status, details: this.details.trim() });
+          this.onSubmit({
+            title,
+            status: this.status,
+            urgency: this.urgency,
+            details: this.details.trim(),
+          });
           this.close();
         }),
     );
@@ -123,6 +151,12 @@ export class SubtaskManagerModal extends Modal {
       const open = row.createEl("button", { text: item.title, cls: "worktrace-dashboard-title" });
       open.addEventListener("click", () => this.run(this.actions.open(item)));
       row.createSpan({ text: this.statusLabel(item.status), cls: "worktrace-item-meta" });
+      row.createSpan({
+        text: "●",
+        cls: `worktrace-urgency-icon worktrace-urgency-${item.urgency}`,
+        attr: { "aria-label": taskUrgencyLabel(item.urgency) },
+        title: taskUrgencyLabel(item.urgency),
+      });
       if (item.details) row.createSpan({ text: item.details, cls: "worktrace-subtask-details" });
 
       const edit = row.createEl("button", { text: "Edit" });
@@ -146,4 +180,5 @@ export class SubtaskManagerModal extends Modal {
       completed: "Completed",
     }[status];
   }
+
 }
