@@ -48,6 +48,23 @@ function stripManagedStatus(label: string): string {
     .trimEnd();
 }
 
+export function managedEntryAnchor(entryId: string): string {
+  return `<span class="worktrace-entry-anchor" id="worktrace-entry-anchor-${entryId}"></span>`;
+}
+
+export function ensureManagedEntryAnchors(markdown: string): string {
+  return markdown.replace(
+    /<!-- worktrace-entry:([a-f0-9-]+) -->/gi,
+    (marker, entryId: string) => {
+      const anchor = managedEntryAnchor(entryId);
+      const markerIndex = markdown.indexOf(marker);
+      const lineEnd = markdown.indexOf("\n", markerIndex);
+      const line = markdown.slice(markerIndex, lineEnd < 0 ? markdown.length : lineEnd);
+      return line.includes(anchor) ? marker : `${marker} ${anchor}`;
+    },
+  );
+}
+
 export function listManagedEntries(markdown: string): ManagedDocumentEntry[] {
   const entries: ManagedDocumentEntry[] = [];
   let section = "Document";
@@ -56,7 +73,11 @@ export function listManagedEntries(markdown: string): ManagedDocumentEntry[] {
     if (heading) section = heading[1];
     const marker = line.match(/<!-- worktrace-entry:([a-f0-9-]+) -->/i);
     if (!marker) continue;
-    const rawLabel = line.replace(/<!--.*?-->/g, "").replace(/^[-*]\s+/, "").trim();
+    const rawLabel = line
+      .replace(/<!--.*?-->/g, "")
+      .replace(/<span class="worktrace-entry-anchor" id="worktrace-entry-anchor-[^"]+"><\/span>/g, "")
+      .replace(/^[-*]\s+/, "")
+      .trim();
     const trailingIcon = rawLabel.match(/(🔴|🟠|🔵)\s*$/u)?.[1];
     const legacyIcon = rawLabel.match(/(?:^| — )(🔴|🟠|🔵)\s+(?:高|中|低)紧急度\s+— /u)?.[1];
     const urgency = urgencyForIcon(trailingIcon ?? legacyIcon ?? "");
@@ -136,7 +157,7 @@ export function replaceManagedEntryText(markdown: string, entryId: string, text:
     .map((match) => match[0])
     .filter((comment) => comment !== marker);
   const newLines = text.trim().split(/\r?\n/);
-  const content = `${bullet}${timePrefix}${newLines[0]}${statusIcon ? ` ${statusIcon}` : ""}${urgencyIcon ? ` ${urgencyIcon}` : ""} ${marker}${metadata.length ? ` ${metadata.join(" ")}` : ""}`;
+  const content = `${bullet}${timePrefix}${newLines[0]}${statusIcon ? ` ${statusIcon}` : ""}${urgencyIcon ? ` ${urgencyIcon}` : ""} ${marker} ${managedEntryAnchor(entryId)}${metadata.length ? ` ${metadata.join(" ")}` : ""}`;
   const replacement = [
     content,
     ...newLines.slice(1).map((line) => `  ${line}`),

@@ -69,6 +69,7 @@ import {
   appendUniqueSectionEntry,
   appendManagedEntryText,
   appendSectionEntry,
+  ensureManagedEntryAnchors,
   getManagedEntry,
   ensureActionCodeBlock,
   ensureTemporaryTaskIndicators,
@@ -77,6 +78,7 @@ import {
   localDateKey,
   listManagedEntries,
   localizeDailyHeadings,
+  managedEntryAnchor,
   removeManagedEntry,
   removeDailyWorkProgress,
   replaceManagedBlock,
@@ -1050,8 +1052,10 @@ export default class WorkTracePlugin extends Plugin {
         (section !== "工作记录" && section !== "临时工作与协作") ||
         node.dataset.worktraceEntryControls
       ) continue;
-      const marker = node.innerHTML.match(/<!--\s*worktrace-entry:([a-f0-9-]+)\s*-->/i);
-      if (!marker) continue;
+      const anchor = node.querySelector<HTMLElement>(".worktrace-entry-anchor");
+      const entryId = anchor?.id.match(/^worktrace-entry-anchor-([a-f0-9-]+)$/)?.[1] ??
+        node.innerHTML.match(/<!--\s*worktrace-entry:([a-f0-9-]+)\s*-->/i)?.[1];
+      if (!entryId) continue;
 
       node.addClass("worktrace-managed-daily-entry");
       const controls = node.createSpan({ cls: "worktrace-daily-entry-controls" });
@@ -1059,7 +1063,7 @@ export default class WorkTracePlugin extends Plugin {
       append.addEventListener("click", (event: MouseEvent) => {
         event.preventDefault();
         event.stopPropagation();
-        void this.openAppendDailyEntryModal(sourcePath, marker[1]).catch((error: unknown) =>
+        void this.openAppendDailyEntryModal(sourcePath, entryId).catch((error: unknown) =>
           this.reportError("Could not append to daily entry", error),
         );
       });
@@ -1067,7 +1071,7 @@ export default class WorkTracePlugin extends Plugin {
       edit.addEventListener("click", (event: MouseEvent) => {
         event.preventDefault();
         event.stopPropagation();
-        void this.openEditDailyEntryModal(sourcePath, marker[1]).catch((error: unknown) =>
+        void this.openEditDailyEntryModal(sourcePath, entryId).catch((error: unknown) =>
           this.reportError("Could not edit daily entry", error),
         );
       });
@@ -1075,7 +1079,7 @@ export default class WorkTracePlugin extends Plugin {
       remove.addEventListener("click", (event: MouseEvent) => {
         event.preventDefault();
         event.stopPropagation();
-        void this.deleteDailyEntry(sourcePath, marker[1]).catch((error: unknown) =>
+        void this.deleteDailyEntry(sourcePath, entryId).catch((error: unknown) =>
           this.reportError("Could not delete daily entry", error),
         );
       });
@@ -1180,7 +1184,7 @@ export default class WorkTracePlugin extends Plugin {
       ? ` <!-- worktrace-temp-task:${entryId} --> <!-- worktrace-temp-status:${status} -->`
       : "";
     const lines = text.split(/\r?\n/);
-    const entry = `- ${prefix}${lines[0]}${statusSuffix}${urgencySuffix} ${marker}${taskMetadata}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
+    const entry = `- ${prefix}${lines[0]}${statusSuffix}${urgencySuffix} ${marker} ${managedEntryAnchor(entryId)}${taskMetadata}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
     await this.app.vault.process(file, (contents) => appendSectionEntry(contents, heading, entry));
     if (heading === "## 工作记录") {
       await this.syncDailyWorkEntryToTaskPages(file, entryId, text);
@@ -1384,10 +1388,16 @@ export default class WorkTracePlugin extends Plugin {
     const dailyFile = this.app.vault.getAbstractFileByPath(dailyPath);
     if (dailyFile instanceof TFile) {
       const daily = await this.app.vault.read(dailyFile);
-      const prepared = ensureTemporaryTaskIndicators(
-        ensureActionCodeBlock(localizeDailyHeadings(daily), "worktrace-daily-actions"),
+      const prepared = ensureManagedEntryAnchors(
+        ensureTemporaryTaskIndicators(
+          ensureActionCodeBlock(localizeDailyHeadings(daily), "worktrace-daily-actions"),
+        ),
       );
-      if (prepared !== daily) await this.app.vault.modify(dailyFile, prepared);
+      if (prepared !== daily) {
+        await this.app.vault.modify(dailyFile, prepared);
+        const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+        if (activeView?.file?.path === dailyFile.path) activeView.previewMode.rerender(true);
+      }
       await this.addCurrentTasksToDailyNote(dailyFile, date);
     }
   }
@@ -1445,7 +1455,7 @@ export default class WorkTracePlugin extends Plugin {
         const statusIcon = taskStatusIcon(entry.status);
         const entryId = crypto.randomUUID();
         const carryMarker = `<!-- worktrace-temp-carry:${taskId} -->`;
-        const line = `- ${title} ${statusIcon}${urgency} <!-- worktrace-entry:${entryId} --> <!-- worktrace-temp-task:${taskId} --> <!-- worktrace-temp-status:${entry.status} --> ${carryMarker}`;
+        const line = `- ${title} ${statusIcon}${urgency} <!-- worktrace-entry:${entryId} --> ${managedEntryAnchor(entryId)} <!-- worktrace-temp-task:${taskId} --> <!-- worktrace-temp-status:${entry.status} --> ${carryMarker}`;
         return appendUniqueSectionEntry(updated, heading, line, carryMarker);
       }, contents);
     });
