@@ -32,7 +32,6 @@ import {
   ensureTemporaryTaskIndicators,
   getIsoWeek,
   getManagedEntry,
-  listManagedEntryPositions,
   listManagedEntries,
   localizeDailyHeadings,
   removeManagedEntry,
@@ -354,23 +353,7 @@ describe("progress log", () => {
       );
     });
 
-    it("maps managed daily entries to their list-item positions", () => {
-      const note = [
-        "## 今日重点",
-        "- Today focus",
-        "",
-        "## 工作记录",
-        "- Manual item",
-        "- 09:00 — Work item <!-- worktrace-entry:abc123 -->",
-        "- Manual item",
-        "",
-        "## 临时工作与协作",
-        "- Temporary item <!-- worktrace-entry:def456 -->",
-      ].join("\n");
-      assert.deepEqual(listManagedEntryPositions(note), [
-        { id: "abc123", section: "工作记录", itemIndex: 1 },
-        { id: "def456", section: "临时工作与协作", itemIndex: 0 },
-      ]);
+    it("removes legacy rendered anchors from daily source without changing entries", () => {
       assert.equal(
         stripManagedEntryAnchors(
           '- item <!-- worktrace-entry:abc123 --> <span class="worktrace-entry-anchor" id="worktrace-entry-anchor-abc123"></span>',

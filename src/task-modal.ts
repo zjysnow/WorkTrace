@@ -306,6 +306,8 @@ export class DocumentEntryManagerModal extends Modal {
     private readonly remove: (entry: ManagedDocumentEntry) => Promise<void>,
     private readonly updateUrgency?: (entry: ManagedDocumentEntry, urgency: TaskUrgency) => Promise<void>,
     private readonly updateStatus?: (entry: ManagedDocumentEntry, status: WorkItemStatus) => Promise<void>,
+    private readonly append?: (entry: ManagedDocumentEntry) => void,
+    private readonly edit?: (entry: ManagedDocumentEntry) => void,
   ) {
     super(app);
   }
@@ -318,7 +320,7 @@ export class DocumentEntryManagerModal extends Modal {
     );
   }
 
-  private async refresh(): Promise<void> {
+  async refresh(): Promise<void> {
     const entries = await this.load();
     this.listEl.empty();
     if (entries.length === 0) {
@@ -332,6 +334,14 @@ export class DocumentEntryManagerModal extends Modal {
       content.createEl("strong", { text: entry.section });
       content.createEl("div", { text: entry.label });
       const actions = row.createDiv({ cls: "worktrace-entry-manager-actions" });
+      if (this.append) {
+        const append = actions.createEl("button", { text: "追加" });
+        append.addEventListener("click", () => this.append?.(entry));
+      }
+      if (this.edit) {
+        const edit = actions.createEl("button", { text: "编辑" });
+        edit.addEventListener("click", () => this.edit?.(entry));
+      }
       if (entry.temporaryTaskId && this.updateStatus) {
         const statusSelect = actions.createEl("select", {
           cls: "dropdown worktrace-entry-manager-status",

@@ -163,20 +163,10 @@
   margin: 0 0 12px;
 }
 
-.worktrace-daily-section-add {
+.worktrace-daily-section-actions {
+  display: flex;
+  gap: 8px;
   margin: 0 0 8px;
-}
-
-.worktrace-daily-entry-controls {
-  display: inline-flex;
-  gap: 6px;
-  margin-left: 10px;
-  vertical-align: middle;
-}
-
-.worktrace-daily-entry-controls button {
-  font-size: var(--font-smaller);
-  padding: 2px 8px;
 }
 
 .worktrace-entry-textarea {
