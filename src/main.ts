@@ -21,6 +21,7 @@ import {
   formatLocalDate,
   getTaskMarkdown,
   isWorkItemStatus,
+  taskStatusIcon,
   taskUrgencyIcon,
   taskUrgencyLabel,
   taskUrgencyValue,
@@ -67,6 +68,7 @@ import {
   appendUniqueSectionEntry,
   appendSectionEntry,
   ensureActionCodeBlock,
+  ensureTemporaryTaskIndicators,
   getIsoWeek,
   isAfterNineLocal,
   localDateKey,
@@ -1072,12 +1074,13 @@ export default class WorkTracePlugin extends Plugin {
     const prefix = isDailyWorkEntry
       ? `${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date())} — `
       : "";
+    const statusSuffix = status ? ` ${taskStatusIcon(status)}` : "";
     const urgencySuffix = urgency ? ` ${taskUrgencyIcon(urgency)}` : "";
     const taskMetadata = heading === "## 临时工作与协作" && status
       ? ` <!-- worktrace-temp-task:${entryId} --> <!-- worktrace-temp-status:${status} -->`
       : "";
     const lines = text.split(/\r?\n/);
-    const entry = `- ${prefix}${lines[0]}${urgencySuffix} ${marker}${taskMetadata}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
+    const entry = `- ${prefix}${lines[0]}${statusSuffix}${urgencySuffix} ${marker}${taskMetadata}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
     await this.app.vault.process(file, (contents) => appendSectionEntry(contents, heading, entry));
     new Notice("Added to the note.");
   }
@@ -1171,7 +1174,9 @@ export default class WorkTracePlugin extends Plugin {
     const dailyFile = this.app.vault.getAbstractFileByPath(dailyPath);
     if (dailyFile instanceof TFile) {
       const daily = await this.app.vault.read(dailyFile);
-      const prepared = ensureActionCodeBlock(localizeDailyHeadings(daily), "worktrace-daily-actions");
+      const prepared = ensureTemporaryTaskIndicators(
+        ensureActionCodeBlock(localizeDailyHeadings(daily), "worktrace-daily-actions"),
+      );
       if (prepared !== daily) await this.app.vault.modify(dailyFile, prepared);
       await this.addCurrentTasksToDailyNote(dailyFile, date);
     }
@@ -1227,9 +1232,10 @@ export default class WorkTracePlugin extends Plugin {
         if (!heading) return updated;
         const title = entry.label.replace(/^\d{1,2}:\d{2}\s+—\s+/, "");
         const urgency = entry.urgency ? ` ${this.urgencyIcon(entry.urgency)}` : "";
+        const statusIcon = taskStatusIcon(entry.status);
         const entryId = crypto.randomUUID();
         const carryMarker = `<!-- worktrace-temp-carry:${taskId} -->`;
-        const line = `- ${title}${urgency} <!-- worktrace-entry:${entryId} --> <!-- worktrace-temp-task:${taskId} --> <!-- worktrace-temp-status:${entry.status} --> ${carryMarker}`;
+        const line = `- ${title} ${statusIcon}${urgency} <!-- worktrace-entry:${entryId} --> <!-- worktrace-temp-task:${taskId} --> <!-- worktrace-temp-status:${entry.status} --> ${carryMarker}`;
         return appendUniqueSectionEntry(updated, heading, line, carryMarker);
       }, contents);
     });

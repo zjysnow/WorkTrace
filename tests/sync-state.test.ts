@@ -4,6 +4,7 @@ import {
   appendProgressEntry,
   decideCompletionSync,
   getTaskMarkdown,
+  taskStatusIcon,
   taskUrgencyIcon,
   taskUrgencyLabel,
   taskUrgencyValue,
@@ -26,6 +27,7 @@ import {
   buildWeeklyReport,
   extractSectionEntries,
   ensureActionCodeBlock,
+  ensureTemporaryTaskIndicators,
   getIsoWeek,
   listManagedEntries,
   localizeDailyHeadings,
@@ -176,6 +178,10 @@ describe("progress log", () => {
       assert.equal(taskUrgencyIcon("high"), "🔴");
       assert.equal(taskUrgencyIcon("medium"), "🟠");
       assert.equal(taskUrgencyIcon("low"), "🔵");
+      assert.equal(taskStatusIcon("planned"), "📌");
+      assert.equal(taskStatusIcon("in-progress"), "🔄");
+      assert.equal(taskStatusIcon("waiting"), "⏳");
+      assert.equal(taskStatusIcon("completed"), "✅");
     });
 
     it("lists and updates temporary-work urgency while accepting the previous inline format", () => {
@@ -232,6 +238,8 @@ describe("progress log", () => {
       ].join("\n");
       const waiting = setManagedEntryStatus(note, "abc123", "waiting");
       assert.equal((waiting.match(/worktrace-temp-status:waiting/g) ?? []).length, 2);
+      assert.match(waiting, /Original entry ⏳ 🔴/);
+      assert.match(waiting, /Continued entry ⏳ 🔴/);
       assert.deepEqual(
         listManagedEntries(waiting).map(({ status }) => status),
         ["waiting", "waiting"],
@@ -244,6 +252,22 @@ describe("progress log", () => {
       const deleted = removeManagedEntry(waiting, "def456");
       assert.doesNotMatch(deleted, /Original entry|Continued entry/);
       assert.deepEqual([...removedTemporaryTaskIds(deleted)], ["abc123"]);
+    });
+
+    it("adds status icons to existing temporary-work entries", () => {
+      const legacy = [
+        "## 临时工作与协作",
+        "- Legacy entry 🔴 <!-- worktrace-entry:abc123 -->",
+        "- Waiting entry 🔵 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:def456 --> <!-- worktrace-temp-status:waiting -->",
+      ].join("\n");
+      assert.equal(
+        ensureTemporaryTaskIndicators(legacy),
+        [
+          "## 临时工作与协作",
+          "- Legacy entry 📌 🔴 <!-- worktrace-entry:abc123 --> <!-- worktrace-temp-task:abc123 --> <!-- worktrace-temp-status:planned -->",
+          "- Waiting entry ⏳ 🔵 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:def456 --> <!-- worktrace-temp-status:waiting -->",
+        ].join("\n"),
+      );
     });
 
     it("carries only in-progress and waiting temporary tasks into the temporary-work section", () => {

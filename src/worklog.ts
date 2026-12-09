@@ -1,5 +1,6 @@
 import {
   isWorkItemStatus,
+  taskStatusIcon,
   taskUrgencyIcon,
   type StatusHistoryEntry,
   type TaskUrgency,
@@ -36,6 +37,12 @@ function stripManagedUrgency(label: string): string {
     .trimEnd();
 }
 
+function stripManagedStatus(label: string): string {
+  return label
+    .replace(/\s+(?:📌|🔄|⏳|✅)(?=\s*(?:🔴|🟠|🔵)?$)/u, "")
+    .trimEnd();
+}
+
 export function listManagedEntries(markdown: string): ManagedDocumentEntry[] {
   const entries: ManagedDocumentEntry[] = [];
   let section = "Document";
@@ -59,12 +66,53 @@ export function listManagedEntries(markdown: string): ManagedDocumentEntry[] {
     entries.push({
       id: marker[1],
       section,
-      label: stripManagedUrgency(rawLabel),
+      label: stripManagedStatus(stripManagedUrgency(rawLabel)),
       ...(urgency ? { urgency } : {}),
       ...(temporaryTaskId ? { temporaryTaskId, status } : {}),
     });
   }
   return entries;
+}
+
+export function ensureTemporaryTaskIndicators(markdown: string): string {
+  const lines = markdown.split(/\r?\n/);
+  let section = "Document";
+  for (let index = 0; index < lines.length; index += 1) {
+    const heading = lines[index].match(/^#{1,6}\s+(.+?)\s*$/);
+    if (heading) section = heading[1];
+    const entryMarker = lines[index].match(/<!-- worktrace-entry:([a-f0-9-]+) -->/i);
+    if (!entryMarker) continue;
+
+    const existingTaskId = lines[index].match(/<!-- worktrace-temp-task:([a-f0-9-]+) -->/i)?.[1];
+    const isTemporarySectionEntry = section === "临时工作与协作";
+    if (!existingTaskId && !isTemporarySectionEntry) continue;
+
+    const statusValue = lines[index].match(/<!-- worktrace-temp-status:([^ >]+) -->/i)?.[1];
+    const status = statusValue && isWorkItemStatus(statusValue)
+      ? statusValue
+      : isTemporarySectionEntry
+      ? "planned"
+      : undefined;
+    if (!status) continue;
+
+    const markerIndex = lines[index].indexOf(entryMarker[0]);
+    let prefix = lines[index].slice(0, markerIndex);
+    if (!/(?:📌|🔄|⏳|✅)\s*(?:🔴|🟠|🔵)?\s*$/u.test(prefix)) {
+      const bullet = prefix.match(/^(\s*[-*]\s+)/)?.[1] ?? "";
+      const content = prefix.slice(bullet.length);
+      const urgency = content.match(/\s+(🔴|🟠|🔵)\s*$/u)?.[1];
+      const cleanContent = stripManagedStatus(stripManagedUrgency(content));
+      prefix = `${bullet}${cleanContent} ${taskStatusIcon(status)}${urgency ? ` ${urgency}` : ""} `;
+    }
+
+    let suffix = lines[index].slice(markerIndex);
+    if (!existingTaskId) suffix += ` <!-- worktrace-temp-task:${entryMarker[1]} -->`;
+    if (!statusValue || !isWorkItemStatus(statusValue)) {
+      suffix += ` <!-- worktrace-temp-status:${status} -->`;
+    }
+    lines[index] = `${prefix}${suffix}`;
+  }
+  return lines.join("\n");
 }
 
 export function setManagedEntryUrgency(
@@ -137,6 +185,15 @@ export function setManagedEntryStatus(
     } else {
       updated = `${updated} ${statusMarker}`;
     }
+    const entryMarkerIndex = updated.indexOf("<!-- worktrace-entry:");
+    const entryMarker = updated.slice(entryMarkerIndex);
+    const visible = updated.slice(0, entryMarkerIndex);
+    const bullet = visible.match(/^(\s*[-*]\s+)/)?.[1] ?? "";
+    const content = visible.slice(bullet.length);
+    const urgency = content.match(/\s+(🔴|🟠|🔵)\s*$/u)?.[1];
+    const cleanContent = stripManagedStatus(stripManagedUrgency(content));
+    const updatedVisible = `${bullet}${cleanContent} ${taskStatusIcon(status)}${urgency ? ` ${urgency}` : ""} `;
+    updated = `${updatedVisible}${entryMarker}`;
     lines[index] = updated;
   }
   return lines.join("\n");

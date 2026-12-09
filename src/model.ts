@@ -66,6 +66,15 @@ export function isWorkItemStatus(value: string): value is WorkItemStatus {
   return value === "planned" || value === "in-progress" || value === "waiting" || value === "completed";
 }
 
+export function taskStatusIcon(status: WorkItemStatus): string {
+  return {
+    planned: "📌",
+    "in-progress": "🔄",
+    waiting: "⏳",
+    completed: "✅",
+  }[status];
+}
+
 export interface Reminder {
   worktraceId: string;
   title: string;
