@@ -205,13 +205,9 @@
   align-items: center;
   border-bottom: 1px solid var(--background-modifier-border);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) max-content;
   gap: 12px;
   padding: 8px 0;
-}
-
-.worktrace-entry-manager-row-with-urgency {
-  grid-template-columns: minmax(0, 1fr) 110px 88px;
 }
 
 .worktrace-entry-manager-content {
@@ -219,19 +215,14 @@
   overflow-wrap: anywhere;
 }
 
-.worktrace-entry-manager-urgency {
+.worktrace-entry-manager-actions {
   align-items: center;
   display: flex;
-  width: 110px;
+  gap: 8px;
 }
 
-.worktrace-entry-manager-urgency-placeholder {
-  width: 110px;
-}
-
-.worktrace-entry-manager-row-with-urgency > button {
-  justify-self: end;
-  width: 88px;
+.worktrace-entry-manager-urgency {
+  width: 56px;
 }
 
 .worktrace-document-actions {
