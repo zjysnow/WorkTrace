@@ -1,5 +1,10 @@
 import { App, Modal, Notice, Setting } from "obsidian";
-import { isTaskUrgency, isWorkItemStatus, type TaskUrgency, type WorkItemStatus } from "./model";
+import {
+  isTaskUrgency,
+  isWorkItemStatus,
+  type TaskUrgency,
+  type WorkItemStatus,
+} from "./model";
 import { findTaskMention, formatTaskLink } from "./task-links";
 import type { TaskLinkSuggestion } from "./task-links";
 
@@ -150,14 +155,16 @@ export class TextEntryModal extends Modal {
   private textareaEl!: HTMLTextAreaElement;
   private suggestionsEl!: HTMLElement;
   private suggestionsRequest = 0;
+  private urgency: TaskUrgency = "medium";
 
   constructor(
     app: App,
     private readonly title: string,
     private readonly placeholder: string,
     private readonly submitLabel: string,
-    private readonly onSubmit: (text: string) => void,
+    private readonly onSubmit: (text: string, urgency: TaskUrgency) => void,
     private readonly loadTaskSuggestions?: () => Promise<TaskLinkSuggestion[]>,
+    private readonly includeUrgency = false,
   ) {
     super(app);
   }
@@ -165,6 +172,20 @@ export class TextEntryModal extends Modal {
   onOpen(): void {
     const { contentEl } = this;
     contentEl.createEl("h2", { text: this.title });
+    if (this.includeUrgency) {
+      new Setting(contentEl)
+        .setName("紧急度")
+        .addDropdown((dropdown) => {
+          dropdown
+            .addOption("high", "高")
+            .addOption("medium", "中")
+            .addOption("low", "低")
+            .setValue(this.urgency)
+            .onChange((value) => {
+              if (isTaskUrgency(value)) this.urgency = value;
+            });
+        });
+    }
     this.textareaEl = contentEl.createEl("textarea", {
       cls: "worktrace-entry-textarea",
       attr: {
@@ -189,7 +210,7 @@ export class TextEntryModal extends Modal {
         new Notice("内容不能为空。");
         return;
       }
-      this.onSubmit(value);
+      this.onSubmit(value, this.urgency);
       this.close();
     });
     this.textareaEl.focus();

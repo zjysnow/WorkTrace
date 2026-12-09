@@ -4,6 +4,7 @@ import {
   appendProgressEntry,
   decideCompletionSync,
   getTaskMarkdown,
+  taskUrgencyIndicator,
   taskUrgencyLabel,
   taskUrgencyValue,
 } from "../src/model";
@@ -167,6 +168,9 @@ describe("progress log", () => {
       assert.equal(taskUrgencyLabel("high"), "高紧急度");
       assert.equal(taskUrgencyLabel("medium"), "中紧急度");
       assert.equal(taskUrgencyLabel("low"), "低紧急度");
+      assert.equal(taskUrgencyIndicator("high"), "🔴 高紧急度");
+      assert.equal(taskUrgencyIndicator("medium"), "🟠 中紧急度");
+      assert.equal(taskUrgencyIndicator("low"), "🔵 低紧急度");
     });
 
     it("creates a stable Obsidian block reference for each subtask", () => {

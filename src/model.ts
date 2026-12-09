@@ -49,6 +49,15 @@ export function taskUrgencyLabel(urgency: TaskUrgency): string {
   }[urgency];
 }
 
+export function taskUrgencyIndicator(urgency: TaskUrgency): string {
+  const icon = {
+    high: "🔴",
+    medium: "🟠",
+    low: "🔵",
+  }[urgency];
+  return `${icon} ${taskUrgencyLabel(urgency)}`;
+}
+
 export interface StatusHistoryEntry {
   status: WorkItemStatus;
   changedAt: string;

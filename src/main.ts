@@ -21,6 +21,7 @@ import {
   formatLocalDate,
   getTaskMarkdown,
   isWorkItemStatus,
+  taskUrgencyIndicator,
   taskUrgencyLabel,
   taskUrgencyValue,
   type BridgeRequest,
@@ -947,35 +948,36 @@ export default class WorkTracePlugin extends Plugin {
   private async renderTaskPageActions(element: HTMLElement, filePath: string): Promise<void> {
     const item = (await this.loadItems()).find((task) => task.filePath === filePath);
     if (!item) return;
-    element.addClass("worktrace-document-actions");
-    const urgency = element.createSpan({
+    const actions = element.createDiv({ cls: "worktrace-document-actions" });
+    const addSubtask = actions.createEl("button", { text: "添加子任务" });
+    addSubtask.addEventListener("click", () => this.openSubtaskManager(item));
+
+    const addProgress = actions.createEl("button", { text: "记录进展" });
+    addProgress.addEventListener("click", () => {
+      const file = this.app.vault.getAbstractFileByPath(item.filePath);
+      if (file instanceof TFile) this.openProgressModal(file);
+    });
+
+    const addOutcome = actions.createEl("button", { text: "填写结果" });
+    addOutcome.addEventListener("click", () =>
+      this.openDocumentEntryModal(item.filePath, "## Outcome", "填写任务结果", "填写最终结果、影响或结论"),
+    );
+
+    const openToday = actions.createEl("button", { text: "打开今日记录" });
+    openToday.addEventListener("click", () => {
+      void this.openDailyNote(new Date()).catch((error: unknown) =>
+        this.reportError("Could not open today's work log", error),
+      );
+    });
+
+    const urgencyRow = element.createDiv({ cls: "worktrace-task-urgency-row" });
+    const urgency = urgencyRow.createSpan({
       cls: `worktrace-urgency-label worktrace-urgency-${item.urgency}`,
       attr: { "aria-label": this.urgencyLabel(item.urgency) },
       title: this.urgencyLabel(item.urgency),
     });
     urgency.createSpan({ text: "●", cls: "worktrace-urgency-icon" });
     urgency.createSpan({ text: this.urgencyLabel(item.urgency) });
-
-    const addSubtask = element.createEl("button", { text: "添加子任务" });
-    addSubtask.addEventListener("click", () => this.openSubtaskManager(item));
-
-    const addProgress = element.createEl("button", { text: "记录进展" });
-    addProgress.addEventListener("click", () => {
-      const file = this.app.vault.getAbstractFileByPath(item.filePath);
-      if (file instanceof TFile) this.openProgressModal(file);
-    });
-
-    const addOutcome = element.createEl("button", { text: "填写结果" });
-    addOutcome.addEventListener("click", () =>
-      this.openDocumentEntryModal(item.filePath, "## Outcome", "填写任务结果", "填写最终结果、影响或结论"),
-    );
-
-    const openToday = element.createEl("button", { text: "打开今日记录" });
-    openToday.addEventListener("click", () => {
-      void this.openDailyNote(new Date()).catch((error: unknown) =>
-        this.reportError("Could not open today's work log", error),
-      );
-    });
   }
 
   private renderDailyActions(element: HTMLElement, sourcePath: string): void {
@@ -999,6 +1001,7 @@ export default class WorkTracePlugin extends Plugin {
         "## 临时工作与协作",
         "记录临时工作与协作",
         "填写临时事项、协作内容及处理结果",
+        true,
       ),
     );
     const manageEntries = element.createEl("button", { text: "管理/删除工作记录" });
@@ -1035,15 +1038,21 @@ export default class WorkTracePlugin extends Plugin {
     heading: string,
     title: string,
     placeholder: string,
+    includeUrgency = false,
   ): void {
-    new TextEntryModal(this.app, title, placeholder, "添加", (text) => {
-      void this.appendDocumentEntry(filePath, heading, text).catch((error: unknown) =>
+    new TextEntryModal(this.app, title, placeholder, "添加", (text, urgency) => {
+      void this.appendDocumentEntry(filePath, heading, text, includeUrgency ? urgency : undefined).catch((error: unknown) =>
         this.reportError("Could not add document content", error),
       );
-    }, () => this.loadTaskLinkSuggestions()).open();
+    }, () => this.loadTaskLinkSuggestions(), includeUrgency).open();
   }
 
-  private async appendDocumentEntry(filePath: string, heading: string, text: string): Promise<void> {
+  private async appendDocumentEntry(
+    filePath: string,
+    heading: string,
+    text: string,
+    urgency?: TaskUrgency,
+  ): Promise<void> {
     const file = this.app.vault.getAbstractFileByPath(filePath);
     if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
     const entryId = crypto.randomUUID();
@@ -1052,8 +1061,9 @@ export default class WorkTracePlugin extends Plugin {
     const prefix = isDailyWorkEntry
       ? `${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date())} — `
       : "";
+    const urgencyPrefix = urgency ? `${taskUrgencyIndicator(urgency)} — ` : "";
     const lines = text.split(/\r?\n/);
-    const entry = `- ${prefix}${lines[0]} ${marker}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
+    const entry = `- ${prefix}${urgencyPrefix}${lines[0]} ${marker}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
     await this.app.vault.process(file, (contents) => appendSectionEntry(contents, heading, entry));
     new Notice("Added to the note.");
   }

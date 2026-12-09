@@ -67,6 +67,10 @@
   color: inherit;
 }
 
+.worktrace-task-urgency-row {
+  margin-top: 6px;
+}
+
 .worktrace-item-meta {
   color: var(--text-muted);
   flex-wrap: wrap;
