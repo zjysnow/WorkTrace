@@ -128,7 +128,7 @@ export function decideCompletionSync(
 }
 
 export function getTaskMarkdown(title: string, createdAt: string): string {
-  return `# ${title}\n\n## Subtasks\n\n<!-- worktrace-subtasks:start -->\n<!-- worktrace-subtasks:end -->\n\n## Progress log\n\n- ${createdAt} — Created\n\n## Outcome\n\n`;
+  return `# ${title}\n\n\`\`\`worktrace-task-actions\n\`\`\`\n\n## Subtasks\n\n<!-- worktrace-subtasks:start -->\n<!-- worktrace-subtasks:end -->\n\n## Progress log\n\n- ${createdAt} — Created\n\n## Outcome\n\n`;
 }
 
 export function appendProgressEntry(markdown: string, entry: string): string {

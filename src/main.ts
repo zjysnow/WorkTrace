@@ -144,6 +144,11 @@ export default class WorkTracePlugin extends Plugin {
         this.reportError("Could not render task overview", error),
       );
     });
+    this.registerMarkdownCodeBlockProcessor("worktrace-task-actions", (_source, element, context) => {
+      void this.renderTaskPageActions(element, context.sourcePath).catch((error: unknown) =>
+        this.reportError("Could not render task actions", error),
+      );
+    });
     this.registerMarkdownCodeBlockProcessor("worktrace-daily-actions", (_source, element, context) => {
       this.renderDailyActions(element, context.sourcePath);
     });
@@ -728,6 +733,14 @@ export default class WorkTracePlugin extends Plugin {
     const parents = await this.loadItems();
     for (const parent of parents) {
       await this.renameTaskFile(parent.filePath, parent.title, parent.id);
+      const current = await this.findTask(parent.id);
+      if (!current) continue;
+      const file = this.app.vault.getAbstractFileByPath(current.filePath);
+      if (file instanceof TFile) {
+        await this.app.vault.process(file, (contents) =>
+          ensureActionCodeBlock(contents, "worktrace-task-actions"),
+        );
+      }
     }
   }
 
@@ -903,6 +916,33 @@ export default class WorkTracePlugin extends Plugin {
         );
       });
     }
+  }
+
+  private async renderTaskPageActions(element: HTMLElement, filePath: string): Promise<void> {
+    const item = (await this.loadItems()).find((task) => task.filePath === filePath);
+    if (!item) return;
+    element.addClass("worktrace-document-actions");
+
+    const addSubtask = element.createEl("button", { text: "添加子任务" });
+    addSubtask.addEventListener("click", () => this.openSubtaskManager(item));
+
+    const addProgress = element.createEl("button", { text: "记录进展" });
+    addProgress.addEventListener("click", () => {
+      const file = this.app.vault.getAbstractFileByPath(item.filePath);
+      if (file instanceof TFile) this.openProgressModal(file);
+    });
+
+    const addOutcome = element.createEl("button", { text: "填写结果" });
+    addOutcome.addEventListener("click", () =>
+      this.openDocumentEntryModal(item.filePath, "## Outcome", "填写任务结果", "填写最终结果、影响或结论"),
+    );
+
+    const openToday = element.createEl("button", { text: "打开今日记录" });
+    openToday.addEventListener("click", () => {
+      void this.openDailyNote(new Date()).catch((error: unknown) =>
+        this.reportError("Could not open today's work log", error),
+      );
+    });
   }
 
   private renderDailyActions(element: HTMLElement, sourcePath: string): void {

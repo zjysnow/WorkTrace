@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { appendProgressEntry, decideCompletionSync } from "../src/model";
+import { appendProgressEntry, decideCompletionSync, getTaskMarkdown } from "../src/model";
 import { bridgeExecutableInAppBundle, resolveBridgeExecutable } from "../src/bridge-path";
 import { compareVersions, helperUpdateAvailable, parseHelperRelease, sha256Hex } from "../src/helper-release";
 import {
@@ -86,6 +86,14 @@ describe("progress log", () => {
       assert.match(report, /## 上周工作内容总结/);
       assert.match(report, /Finished the launch checklist/);
       assert.match(report, /## 本周计划/);
+    });
+
+    it("includes task-page action controls in new task notes", () => {
+      const task = getTaskMarkdown("Parent task", "2026-12-09");
+      assert.match(task, /```worktrace-task-actions/);
+      assert.match(task, /## Subtasks/);
+      assert.match(task, /## Progress log/);
+      assert.match(task, /## Outcome/);
     });
 
     it("adds action blocks idempotently and refreshes only the generated weekly summary", () => {
