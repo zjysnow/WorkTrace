@@ -49,13 +49,12 @@ export function taskUrgencyLabel(urgency: TaskUrgency): string {
   }[urgency];
 }
 
-export function taskUrgencyIndicator(urgency: TaskUrgency): string {
-  const icon = {
+export function taskUrgencyIcon(urgency: TaskUrgency): string {
+  return {
     high: "🔴",
     medium: "🟠",
     low: "🔵",
   }[urgency];
-  return `${icon} ${taskUrgencyLabel(urgency)}`;
 }
 
 export interface StatusHistoryEntry {

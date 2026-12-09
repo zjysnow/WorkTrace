@@ -4,7 +4,7 @@ import {
   appendProgressEntry,
   decideCompletionSync,
   getTaskMarkdown,
-  taskUrgencyIndicator,
+  taskUrgencyIcon,
   taskUrgencyLabel,
   taskUrgencyValue,
 } from "../src/model";
@@ -31,6 +31,7 @@ import {
   localizeDailyHeadings,
   removeManagedEntry,
   replaceManagedBlock,
+  setManagedEntryUrgency,
   shouldSendDailyLogReminder,
   subtaskBlockId,
   replaceWeeklySummary,
@@ -168,9 +169,49 @@ describe("progress log", () => {
       assert.equal(taskUrgencyLabel("high"), "高紧急度");
       assert.equal(taskUrgencyLabel("medium"), "中紧急度");
       assert.equal(taskUrgencyLabel("low"), "低紧急度");
-      assert.equal(taskUrgencyIndicator("high"), "🔴 高紧急度");
-      assert.equal(taskUrgencyIndicator("medium"), "🟠 中紧急度");
-      assert.equal(taskUrgencyIndicator("low"), "🔵 低紧急度");
+      assert.equal(taskUrgencyIcon("high"), "🔴");
+      assert.equal(taskUrgencyIcon("medium"), "🟠");
+      assert.equal(taskUrgencyIcon("low"), "🔵");
+    });
+
+    it("lists and updates temporary-work urgency while accepting the previous inline format", () => {
+      const note = [
+        "## 临时工作与协作",
+        "",
+        "- 12:24 — 🔴 高紧急度 — Legacy entry <!-- worktrace-entry:abc123 -->",
+        "- 12:25 — New entry <!-- worktrace-entry:def456 -->",
+      ].join("\n");
+      assert.deepEqual(listManagedEntries(note), [
+        {
+          id: "abc123",
+          section: "临时工作与协作",
+          label: "12:24 — Legacy entry",
+          urgency: "high",
+        },
+        {
+          id: "def456",
+          section: "临时工作与协作",
+          label: "12:25 — New entry",
+        },
+      ]);
+      assert.equal(
+        setManagedEntryUrgency(note, "abc123", "low"),
+        [
+          "## 临时工作与协作",
+          "",
+          "- 12:24 — Legacy entry 🔵 <!-- worktrace-entry:abc123 -->",
+          "- 12:25 — New entry <!-- worktrace-entry:def456 -->",
+        ].join("\n"),
+      );
+      assert.equal(
+        setManagedEntryUrgency(note, "def456", "medium"),
+        [
+          "## 临时工作与协作",
+          "",
+          "- 12:24 — 🔴 高紧急度 — Legacy entry <!-- worktrace-entry:abc123 -->",
+          "- 12:25 — New entry 🟠 <!-- worktrace-entry:def456 -->",
+        ].join("\n"),
+      );
     });
 
     it("creates a stable Obsidian block reference for each subtask", () => {

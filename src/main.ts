@@ -21,7 +21,7 @@ import {
   formatLocalDate,
   getTaskMarkdown,
   isWorkItemStatus,
-  taskUrgencyIndicator,
+  taskUrgencyIcon,
   taskUrgencyLabel,
   taskUrgencyValue,
   type BridgeRequest,
@@ -76,6 +76,7 @@ import {
   replaceManagedBlock,
   replaceWeeklySummary,
   shouldSendDailyLogReminder,
+  setManagedEntryUrgency,
   subtaskBlockId,
   taskFileName,
   summarizePreviousWeek,
@@ -1061,9 +1062,9 @@ export default class WorkTracePlugin extends Plugin {
     const prefix = isDailyWorkEntry
       ? `${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date())} — `
       : "";
-    const urgencyPrefix = urgency ? `${taskUrgencyIndicator(urgency)} — ` : "";
+    const urgencySuffix = urgency ? ` ${taskUrgencyIcon(urgency)}` : "";
     const lines = text.split(/\r?\n/);
-    const entry = `- ${prefix}${urgencyPrefix}${lines[0]} ${marker}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
+    const entry = `- ${prefix}${lines[0]}${urgencySuffix} ${marker}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
     await this.app.vault.process(file, (contents) => appendSectionEntry(contents, heading, entry));
     new Notice("Added to the note.");
   }
@@ -1081,6 +1082,13 @@ export default class WorkTracePlugin extends Plugin {
         const file = this.app.vault.getAbstractFileByPath(filePath);
         if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
         await this.app.vault.process(file, (contents) => removeManagedEntry(contents, entry.id));
+      },
+      async (entry, urgency) => {
+        const file = this.app.vault.getAbstractFileByPath(filePath);
+        if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
+        await this.app.vault.process(file, (contents) =>
+          setManagedEntryUrgency(contents, entry.id, urgency),
+        );
       },
     );
     manager.open();

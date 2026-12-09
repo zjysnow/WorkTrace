@@ -1,4 +1,4 @@
-import type { StatusHistoryEntry, WorkItem } from "./model";
+import { taskUrgencyIcon, type StatusHistoryEntry, type TaskUrgency, type WorkItem } from "./model";
 
 export interface IsoWeek {
   key: string;
@@ -10,6 +10,21 @@ export interface ManagedDocumentEntry {
   id: string;
   section: string;
   label: string;
+  urgency?: TaskUrgency;
+}
+
+function urgencyForIcon(icon: string): TaskUrgency | undefined {
+  if (icon === "🔴") return "high";
+  if (icon === "🟠") return "medium";
+  if (icon === "🔵") return "low";
+  return undefined;
+}
+
+function stripManagedUrgency(label: string): string {
+  return label
+    .replace(/\s+(?:🔴|🟠|🔵)\s*$/u, "")
+    .replace(/ — (?:🔴|🟠|🔵)\s+(?:高|中|低)紧急度\s+— /gu, " — ")
+    .trimEnd();
 }
 
 export function listManagedEntries(markdown: string): ManagedDocumentEntry[] {
@@ -20,13 +35,45 @@ export function listManagedEntries(markdown: string): ManagedDocumentEntry[] {
     if (heading) section = heading[1];
     const marker = line.match(/<!-- worktrace-entry:([a-f0-9-]+) -->/i);
     if (!marker) continue;
-    const label = line
+    const rawLabel = line
       .replace(marker[0], "")
       .replace(/^[-*]\s+/, "")
       .trim();
-    entries.push({ id: marker[1], section, label });
+    const trailingIcon = rawLabel.match(/(🔴|🟠|🔵)\s*$/u)?.[1];
+    const legacyIcon = rawLabel.match(/(?:^| — )(🔴|🟠|🔵)\s+(?:高|中|低)紧急度\s+— /u)?.[1];
+    const urgency = urgencyForIcon(trailingIcon ?? legacyIcon ?? "");
+    entries.push({
+      id: marker[1],
+      section,
+      label: stripManagedUrgency(rawLabel),
+      ...(urgency ? { urgency } : {}),
+    });
   }
   return entries;
+}
+
+export function setManagedEntryUrgency(
+  markdown: string,
+  entryId: string,
+  urgency: TaskUrgency,
+): string {
+  const lines = markdown.split(/\r?\n/);
+  const marker = `<!-- worktrace-entry:${entryId} -->`;
+  let section = "Document";
+  for (let index = 0; index < lines.length; index += 1) {
+    const heading = lines[index].match(/^#{1,6}\s+(.+?)\s*$/);
+    if (heading) section = heading[1];
+    const markerIndex = lines[index].indexOf(marker);
+    if (markerIndex < 0) continue;
+    if (section !== "临时工作与协作") return markdown;
+    const entryLine = lines[index].slice(0, markerIndex);
+    const bullet = entryLine.match(/^(\s*[-*]\s+)/)?.[1];
+    if (!bullet) return markdown;
+    const label = entryLine.replace(/^(\s*[-*]\s+)/, "");
+    lines[index] = `${bullet}${stripManagedUrgency(label)} ${taskUrgencyIcon(urgency)} ${marker}${lines[index].slice(markerIndex + marker.length)}`;
+    return lines.join("\n");
+  }
+  return markdown;
 }
 
 export function removeManagedEntry(markdown: string, entryId: string): string {
