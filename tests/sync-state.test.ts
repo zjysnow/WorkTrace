@@ -4,9 +4,10 @@ import { appendProgressEntry, decideCompletionSync } from "../src/model";
 import { bridgeExecutableInAppBundle, resolveBridgeExecutable } from "../src/bridge-path";
 import { compareVersions, helperUpdateAvailable, parseHelperRelease, sha256Hex } from "../src/helper-release";
 import {
-  collectInProgressTasks,
+  collectTasksWithStatus,
   findTaskMention,
   formatDailyTaskEntry,
+  formatDailyTaskEntryInSection,
   formatTaskLink,
 } from "../src/task-links";
 import { join } from "path";
@@ -165,7 +166,7 @@ describe("progress log", () => {
       );
     });
 
-    it("automatically selects only in-progress parents and subtasks for a new daily note", () => {
+    it("selects parent and subtask references by status for daily-note sections", () => {
       const parent = {
         id: "parent-1",
         title: "Firmware support",
@@ -197,11 +198,20 @@ describe("progress log", () => {
         linkedToReminder: false,
         filePath: "Tasks/firmware-12345678.md",
       };
-      const selected = collectInProgressTasks([parent]);
+      const selected = collectTasksWithStatus([parent], "in-progress");
       assert.deepEqual(selected.map((task) => task.id), ["parent-1", "child-1"]);
       assert.equal(
         formatDailyTaskEntry(selected[1]),
-        "- [[Tasks/firmware-12345678#^worktrace-subtask-child-1|Firmware support / MEC validation]] <!-- worktrace-task:child-1 -->",
+        "- [[Tasks/firmware-12345678#^worktrace-subtask-child-1|Firmware support / MEC validation]] <!-- worktrace-task:child-1:focus -->",
+      );
+      const waiting = collectTasksWithStatus(
+        [{ ...parent, status: "waiting", subtasks: [{ ...parent.subtasks[1], status: "waiting" }] }],
+        "waiting",
+      );
+      assert.deepEqual(waiting.map((task) => task.id), ["parent-1", "child-2"]);
+      assert.equal(
+        formatDailyTaskEntryInSection(waiting[1], "follow-up"),
+        "- [[Tasks/firmware-12345678#^worktrace-subtask-child-2|Firmware support / Update docs]] <!-- worktrace-task:child-2:follow-up -->",
       );
     });
 

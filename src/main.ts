@@ -31,7 +31,11 @@ import {
   type WorkTraceSettings,
 } from "./model";
 import { EventKitBridge } from "./bridge";
-import { collectInProgressTasks, formatDailyTaskEntry } from "./task-links";
+import {
+  collectTasksWithStatus,
+  formatDailyTaskEntry,
+  formatDailyTaskEntryInSection,
+} from "./task-links";
 import type { TaskLinkSuggestion } from "./task-links";
 import {
   fetchLatestHelperRelease,
@@ -449,6 +453,9 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.updatedAt = now;
     });
     await this.updateParentSubtaskLinks(parent.id);
+    if (subtask.status === "in-progress" || subtask.status === "waiting") {
+      await this.ensureCalendarNotes(new Date(), true);
+    }
   }
 
   private async updateSubtask(
@@ -476,6 +483,9 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.updatedAt = now;
     });
     await this.updateParentSubtaskLinks(parentTaskId);
+    if (input.status === "in-progress" || input.status === "waiting") {
+      await this.ensureCalendarNotes(new Date(), true);
+    }
   }
 
   private async setSubtaskStatus(
@@ -501,6 +511,9 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.updatedAt = now;
     });
     await this.updateParentSubtaskLinks(parentTaskId);
+    if (status === "in-progress" || status === "waiting") {
+      await this.ensureCalendarNotes(new Date(), true);
+    }
   }
 
   private async findTask(id: string): Promise<WorkItem | undefined> {
@@ -517,12 +530,14 @@ export default class WorkTracePlugin extends Plugin {
     const path = normalizePath(`${this.settings.weeksFolder}/${week.key}/${localDateKey(date)}.md`);
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) throw new Error(`Daily note was not created: ${path}`);
-    const marker = `<!-- worktrace-task:${subtask.id} -->`;
+    const marker = `<!-- worktrace-task:${subtask.id}:focus -->`;
+    const legacyMarker = `<!-- worktrace-task:${subtask.id} -->`;
     const target = `${parent.filePath.replace(/\.md$/, "")}#^${subtaskBlockId(subtask.id)}`;
     const entry = `- [[${target}|${subtask.title}]] ${marker}`;
-    await this.app.vault.process(file, (contents) =>
-      appendUniqueSectionEntry(contents, "## Today's focus", entry, marker),
-    );
+    await this.app.vault.process(file, (contents) => {
+      if (contents.includes(marker) || contents.includes(legacyMarker)) return contents;
+      return appendUniqueSectionEntry(contents, "## Today's focus", entry, marker);
+    });
     await this.app.workspace.openLinkText(path, "", true);
     new Notice(`Added subtask “${subtask.title}” to today's note.`);
   }
@@ -594,6 +609,9 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.updatedAt = new Date().toISOString();
     });
     new Notice("Work item created in Obsidian.");
+    if (input.status === "in-progress" || input.status === "waiting") {
+      await this.ensureCalendarNotes(new Date(), true);
+    }
     if (addToToday) {
       const item = (await this.loadItems()).find((candidate) => candidate.id === id);
       if (item) await this.addTaskToDailyNote(item, new Date());
@@ -627,6 +645,9 @@ export default class WorkTracePlugin extends Plugin {
       );
     }
     await this.renameTaskFile(item.filePath, input.title, item.id);
+    if (input.status === "in-progress" || input.status === "waiting") {
+      await this.ensureCalendarNotes(new Date(), true);
+    }
     await this.syncReminders(true);
     await this.refreshBoard();
   }
@@ -899,23 +920,36 @@ export default class WorkTracePlugin extends Plugin {
       await this.app.vault.create(dailyPath, buildDailyNote(date));
     }
     const dailyFile = this.app.vault.getAbstractFileByPath(dailyPath);
-    if (dailyFile instanceof TFile) await this.addInProgressTasksToDailyNote(dailyFile);
+    if (dailyFile instanceof TFile) await this.addCurrentTasksToDailyNote(dailyFile);
   }
 
-  private async addInProgressTasksToDailyNote(file: TFile): Promise<void> {
-    const tasks = collectInProgressTasks(await this.loadItems());
+  private async addCurrentTasksToDailyNote(file: TFile): Promise<void> {
+    const items = await this.loadItems();
+    const taskEntries = [
+      ...collectTasksWithStatus(items, "in-progress").map((task) => ({
+        task,
+        section: "focus" as const,
+        heading: "## Today's focus",
+      })),
+      ...collectTasksWithStatus(items, "waiting").map((task) => ({
+        task,
+        section: "follow-up" as const,
+        heading: "## Follow-up",
+      })),
+    ];
     const contents = await this.app.vault.read(file);
-    const missingTasks = tasks.filter((task) =>
-      !contents.includes(`<!-- worktrace-task:${task.id} -->`)
+    const missingTasks = taskEntries.filter(({ task, section }) =>
+      !contents.includes(`<!-- worktrace-task:${task.id}:${section} -->`) &&
+      !(section === "focus" && contents.includes(`<!-- worktrace-task:${task.id} -->`))
     );
     if (missingTasks.length === 0) return;
     await this.app.vault.process(file, (contents) =>
       missingTasks.reduce(
-        (updated, task) => appendUniqueSectionEntry(
+        (updated, { task, section, heading }) => appendUniqueSectionEntry(
           updated,
-          "## Today's focus",
-          formatDailyTaskEntry(task),
-          `<!-- worktrace-task:${task.id} -->`,
+          heading,
+          formatDailyTaskEntryInSection(task, section),
+          `<!-- worktrace-task:${task.id}:${section} -->`,
         ),
         contents,
       ),
@@ -986,8 +1020,10 @@ export default class WorkTracePlugin extends Plugin {
       status: this.statusLabel(item.status),
       filePath: item.filePath,
     };
-    const marker = `<!-- worktrace-task:${item.id} -->`;
+    const marker = `<!-- worktrace-task:${item.id}:focus -->`;
+    const legacyMarker = `<!-- worktrace-task:${item.id} -->`;
     await this.app.vault.process(file, (contents) => {
+      if (contents.includes(marker) || contents.includes(legacyMarker)) return contents;
       return appendUniqueSectionEntry(
         contents,
         "## Today's focus",

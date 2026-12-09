@@ -33,25 +33,35 @@ export function formatTaskLink(suggestion: TaskLinkSuggestion): string {
 }
 
 export function formatDailyTaskEntry(suggestion: TaskLinkSuggestion): string {
-  return `- ${formatTaskLink(suggestion)} <!-- worktrace-task:${suggestion.id} -->`;
+  return formatDailyTaskEntryInSection(suggestion, "focus");
 }
 
-export function collectInProgressTasks(items: WorkItem[]): TaskLinkSuggestion[] {
+export function formatDailyTaskEntryInSection(
+  suggestion: TaskLinkSuggestion,
+  section: "focus" | "follow-up",
+): string {
+  return `- ${formatTaskLink(suggestion)} <!-- worktrace-task:${suggestion.id}:${section} -->`;
+}
+
+export function collectTasksWithStatus(
+  items: WorkItem[],
+  status: "in-progress" | "waiting",
+): TaskLinkSuggestion[] {
   return items.flatMap((parent) => [
-    ...(parent.status === "in-progress"
+    ...(parent.status === status
       ? [{
           id: parent.id,
           title: parent.title,
-          status: "In progress",
+          status: status === "waiting" ? "Waiting" : "In progress",
           filePath: parent.filePath,
         }]
       : []),
     ...parent.subtasks.flatMap((subtask) =>
-      subtask.status === "in-progress"
+      subtask.status === status
         ? [{
             id: subtask.id,
             title: subtask.title,
-            status: "In progress",
+            status: status === "waiting" ? "Waiting" : "In progress",
             filePath: parent.filePath,
             parentTitle: parent.title,
             blockId: `worktrace-subtask-${subtask.id}`,
