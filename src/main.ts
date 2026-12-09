@@ -31,6 +31,8 @@ import {
   type WorkTraceSettings,
 } from "./model";
 import { EventKitBridge } from "./bridge";
+import { collectInProgressTasks, formatDailyTaskEntry } from "./task-links";
+import type { TaskLinkSuggestion } from "./task-links";
 import {
   fetchLatestHelperRelease,
   installHelperRelease,
@@ -134,11 +136,13 @@ export default class WorkTracePlugin extends Plugin {
         const parents = await this.loadItems();
         return parents.flatMap((parent) => [
           {
+            id: parent.id,
             title: parent.title,
             status: this.statusLabel(parent.status),
             filePath: parent.filePath,
           },
           ...parent.subtasks.map((subtask) => ({
+            id: subtask.id,
             title: subtask.title,
             status: this.statusLabel(subtask.status),
             filePath: parent.filePath,
@@ -154,10 +158,8 @@ export default class WorkTracePlugin extends Plugin {
       void this.ensureTaskOverview()
         .then(() => this.migrateTaskFileNames())
         .then(() => this.migrateLegacySubtasks())
-        .catch((error: unknown) => this.reportError("Could not prepare task overview", error));
-      void this.ensureCalendarNotes().catch((error: unknown) =>
-        this.reportError("Could not create weekly notes", error),
-      );
+        .then(() => this.ensureCalendarNotes())
+        .catch((error: unknown) => this.reportError("Could not prepare WorkTrace notes", error));
       void this.checkDailyLogReminder().catch((error: unknown) =>
         this.reportError("Could not check the daily log reminder", error),
       );
@@ -823,14 +825,15 @@ export default class WorkTracePlugin extends Plugin {
     element.addClass("worktrace-task-dashboard");
     const header = element.createDiv({ cls: "worktrace-dashboard-header" });
     header.createEl("strong", { text: "WorkTrace tasks" });
+    const headerActions = header.createDiv({ cls: "worktrace-dashboard-header-actions" });
     const refreshDashboard = (): void => {
       void this.renderTaskDashboard(element).catch((error: unknown) =>
         this.reportError("Could not refresh task overview", error),
       );
     };
-    const create = header.createEl("button", { text: "New task and add to today" });
+    const create = headerActions.createEl("button", { text: "New task and add to today" });
     create.addEventListener("click", () => this.openCreateModal(true, refreshDashboard));
-    const refresh = header.createEl("button", { text: "Refresh" });
+    const refresh = headerActions.createEl("button", { text: "Refresh" });
     refresh.addEventListener("click", refreshDashboard);
 
     const items = await this.loadItems();
@@ -841,7 +844,8 @@ export default class WorkTracePlugin extends Plugin {
 
     for (const item of items) {
       const row = element.createDiv({ cls: "worktrace-dashboard-item" });
-      const checkbox = row.createEl("input", { type: "checkbox" });
+      const taskCell = row.createDiv({ cls: "worktrace-dashboard-task-cell" });
+      const checkbox = taskCell.createEl("input", { type: "checkbox" });
       checkbox.checked = item.completed;
       checkbox.setAttribute("aria-label", item.completed ? "Reopen task" : "Complete task");
       checkbox.addEventListener("change", () => {
@@ -853,7 +857,7 @@ export default class WorkTracePlugin extends Plugin {
           this.reportError("Could not update task", error),
         );
       });
-      const title = row.createEl("button", { text: item.title, cls: "worktrace-dashboard-title" });
+      const title = taskCell.createEl("button", { text: item.title, cls: "worktrace-dashboard-title" });
       title.addEventListener("click", () => {
         void this.app.workspace.openLinkText(item.filePath, "", true).catch((error: unknown) =>
           this.reportError("Could not open task note", error),
@@ -861,7 +865,7 @@ export default class WorkTracePlugin extends Plugin {
       });
       row.createSpan({
         text: this.statusLabel(item.status),
-        cls: "worktrace-item-meta",
+        cls: "worktrace-dashboard-status",
       });
       const actions = row.createDiv({ cls: "worktrace-item-actions" });
       const edit = actions.createEl("button", { text: "Edit" });
@@ -894,6 +898,28 @@ export default class WorkTracePlugin extends Plugin {
     if (!this.app.vault.getAbstractFileByPath(dailyPath)) {
       await this.app.vault.create(dailyPath, buildDailyNote(date));
     }
+    const dailyFile = this.app.vault.getAbstractFileByPath(dailyPath);
+    if (dailyFile instanceof TFile) await this.addInProgressTasksToDailyNote(dailyFile);
+  }
+
+  private async addInProgressTasksToDailyNote(file: TFile): Promise<void> {
+    const tasks = collectInProgressTasks(await this.loadItems());
+    const contents = await this.app.vault.read(file);
+    const missingTasks = tasks.filter((task) =>
+      !contents.includes(`<!-- worktrace-task:${task.id} -->`)
+    );
+    if (missingTasks.length === 0) return;
+    await this.app.vault.process(file, (contents) =>
+      missingTasks.reduce(
+        (updated, task) => appendUniqueSectionEntry(
+          updated,
+          "## Today's focus",
+          formatDailyTaskEntry(task),
+          `<!-- worktrace-task:${task.id} -->`,
+        ),
+        contents,
+      ),
+    );
   }
 
   private async collectPreviousWeekSummary(week: ReturnType<typeof getIsoWeek>): Promise<string> {
@@ -954,13 +980,18 @@ export default class WorkTracePlugin extends Plugin {
     const path = normalizePath(`${this.settings.weeksFolder}/${week.key}/${localDateKey(date)}.md`);
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) throw new Error(`Daily note was not created: ${path}`);
+    const suggestion: TaskLinkSuggestion = {
+      id: item.id,
+      title: item.title,
+      status: this.statusLabel(item.status),
+      filePath: item.filePath,
+    };
     const marker = `<!-- worktrace-task:${item.id} -->`;
-    const markdownLink = `[[${item.filePath.replace(/\.md$/, "")}|${item.title}]]`;
     await this.app.vault.process(file, (contents) => {
       return appendUniqueSectionEntry(
         contents,
         "## Today's focus",
-        `- ${markdownLink} ${marker}`,
+        formatDailyTaskEntry(suggestion),
         marker,
       );
     });

@@ -3,7 +3,12 @@ import { describe, it } from "node:test";
 import { appendProgressEntry, decideCompletionSync } from "../src/model";
 import { bridgeExecutableInAppBundle, resolveBridgeExecutable } from "../src/bridge-path";
 import { compareVersions, helperUpdateAvailable, parseHelperRelease, sha256Hex } from "../src/helper-release";
-import { findTaskMention, formatTaskLink } from "../src/task-links";
+import {
+  collectInProgressTasks,
+  findTaskMention,
+  formatDailyTaskEntry,
+  formatTaskLink,
+} from "../src/task-links";
 import { join } from "path";
 import {
   addDays,
@@ -149,6 +154,7 @@ describe("progress log", () => {
     it("formats parent and subtask references as Obsidian links", () => {
       assert.equal(
         formatTaskLink({
+          id: "abcdef",
           title: "MEC validation",
           status: "In progress",
           filePath: "Tasks/firmware-12345678.md",
@@ -156,6 +162,46 @@ describe("progress log", () => {
           blockId: "worktrace-subtask-abcdef",
         }),
         "[[Tasks/firmware-12345678#^worktrace-subtask-abcdef|Firmware support / MEC validation]]",
+      );
+    });
+
+    it("automatically selects only in-progress parents and subtasks for a new daily note", () => {
+      const parent = {
+        id: "parent-1",
+        title: "Firmware support",
+        project: "Firmware",
+        dueDate: "",
+        completed: false,
+        status: "in-progress" as const,
+        subtasks: [
+          {
+            id: "child-1",
+            title: "MEC validation",
+            status: "in-progress" as const,
+            completed: false,
+            details: "",
+            statusHistory: [],
+          },
+          {
+            id: "child-2",
+            title: "Update docs",
+            status: "planned" as const,
+            completed: false,
+            details: "",
+            statusHistory: [],
+          },
+        ],
+        statusHistory: [],
+        reminderList: "",
+        reminderCalendarIdentifier: "",
+        linkedToReminder: false,
+        filePath: "Tasks/firmware-12345678.md",
+      };
+      const selected = collectInProgressTasks([parent]);
+      assert.deepEqual(selected.map((task) => task.id), ["parent-1", "child-1"]);
+      assert.equal(
+        formatDailyTaskEntry(selected[1]),
+        "- [[Tasks/firmware-12345678#^worktrace-subtask-child-1|Firmware support / MEC validation]] <!-- worktrace-task:child-1 -->",
       );
     });
 

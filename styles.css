@@ -6,8 +6,8 @@
 .worktrace-item-title,
 .worktrace-item-actions,
 .worktrace-item-meta,
-.worktrace-dashboard-header,
-.worktrace-dashboard-item {
+.worktrace-dashboard-header-actions,
+.worktrace-dashboard-task-cell {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -48,15 +48,43 @@
   width: 250px;
 }
 
-.worktrace-dashboard-header,
-.worktrace-dashboard-item {
+.worktrace-dashboard-header {
+  align-items: center;
+  display: flex;
+  gap: 16px;
   justify-content: space-between;
 }
 
+.worktrace-dashboard-header-actions {
+  margin-left: auto;
+}
+
 .worktrace-dashboard-item {
+  align-items: center;
   border-bottom: 1px solid var(--background-modifier-border);
-  flex-wrap: wrap;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 160px) auto;
   padding: 8px 0;
+}
+
+.worktrace-dashboard-task-cell {
+  min-width: 0;
+}
+
+.worktrace-dashboard-task-cell .worktrace-dashboard-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.worktrace-dashboard-status {
+  color: var(--text-muted);
+  text-align: left;
+}
+
+.worktrace-dashboard-item > .worktrace-item-actions {
+  justify-content: flex-end;
 }
 
 .worktrace-dashboard-item input[type="checkbox"] {
@@ -85,6 +113,22 @@
 
 .worktrace-dashboard-item .worktrace-item-actions {
   justify-content: flex-end;
+}
+
+@media (max-width: 900px) {
+  .worktrace-dashboard-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .worktrace-dashboard-status {
+    grid-column: 1;
+    margin-left: 28px;
+  }
+
+  .worktrace-dashboard-item > .worktrace-item-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
 }
 
 .worktrace-warning,
