@@ -20,6 +20,9 @@ import {
   extractSectionEntries,
   ensureActionCodeBlock,
   getIsoWeek,
+  listManagedEntries,
+  localizeDailyHeadings,
+  removeManagedEntry,
   replaceManagedBlock,
   shouldSendDailyLogReminder,
   subtaskBlockId,
@@ -75,6 +78,8 @@ describe("progress log", () => {
       assert.match(daily, /```worktrace-daily-actions/);
       assert.match(daily, /## 今日重点/);
       assert.match(daily, /## 工作记录/);
+      assert.match(daily, /## 临时工作与协作/);
+      assert.match(daily, /## 待跟进/);
 
       const week = getIsoWeek(new Date("2026-12-07T12:00:00"));
       const report = buildWeeklyReport(week, "- Finished the launch checklist");
@@ -95,6 +100,34 @@ describe("progress log", () => {
       assert.match(refreshed, /Refreshed summary/);
       assert.doesNotMatch(refreshed, /Old summary/);
       assert.match(refreshed, /## 本周计划[\s\S]*### 优先目标/);
+    });
+
+    it("localizes legacy daily headings and lists/deletes only WorkTrace-added entries", () => {
+      const legacy = "## Today's focus\n\n## Work log\n\n## Unplanned work / collaboration\n\n## Follow-up\n";
+      const localized = localizeDailyHeadings(legacy);
+      assert.match(localized, /## 今日重点/);
+      assert.match(localized, /## 工作记录/);
+      assert.match(localized, /## 临时工作与协作/);
+      assert.match(localized, /## 待跟进/);
+
+      const note = [
+        "## 工作记录",
+        "",
+        "- 09:30 — Fixed the issue <!-- worktrace-entry:abc123 -->",
+        "  Added a test",
+        "",
+        "## 待跟进",
+        "",
+        "- Manual item",
+      ].join("\n");
+      assert.deepEqual(listManagedEntries(note), [{
+        id: "abc123",
+        section: "工作记录",
+        label: "09:30 — Fixed the issue",
+      }]);
+      const deleted = removeManagedEntry(note, "abc123");
+      assert.doesNotMatch(deleted, /Fixed the issue|Added a test/);
+      assert.match(deleted, /## 待跟进\n\n- Manual item/);
     });
 
     it("does not duplicate daily entries when the same task is inserted twice", () => {

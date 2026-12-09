@@ -6,6 +6,41 @@ export interface IsoWeek {
   end: string;
 }
 
+export interface ManagedDocumentEntry {
+  id: string;
+  section: string;
+  label: string;
+}
+
+export function listManagedEntries(markdown: string): ManagedDocumentEntry[] {
+  const entries: ManagedDocumentEntry[] = [];
+  let section = "Document";
+  for (const line of markdown.split(/\r?\n/)) {
+    const heading = line.match(/^#{1,6}\s+(.+?)\s*$/);
+    if (heading) section = heading[1];
+    const marker = line.match(/<!-- worktrace-entry:([a-f0-9-]+) -->/i);
+    if (!marker) continue;
+    const label = line
+      .replace(marker[0], "")
+      .replace(/^[-*]\s+/, "")
+      .trim();
+    entries.push({ id: marker[1], section, label });
+  }
+  return entries;
+}
+
+export function removeManagedEntry(markdown: string, entryId: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const marker = `<!-- worktrace-entry:${entryId} -->`;
+  const start = lines.findIndex((line) => line.includes(marker));
+  if (start < 0) return markdown;
+  let end = start + 1;
+  while (end < lines.length && /^ {2,}\S/.test(lines[end])) end += 1;
+  lines.splice(start, end - start);
+  const compact = lines.join("\n").replace(/\n{3,}/g, "\n\n");
+  return markdown.endsWith("\n") && !compact.endsWith("\n") ? `${compact}\n` : compact;
+}
+
 export function localDateKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }

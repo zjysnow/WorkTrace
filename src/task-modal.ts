@@ -1,5 +1,7 @@
-import { App, Modal, Setting } from "obsidian";
+import { App, Modal, Notice, Setting } from "obsidian";
 import { isWorkItemStatus, type WorkItemStatus } from "./model";
+import { findTaskMention, formatTaskLink } from "./task-links";
+import type { TaskLinkSuggestion } from "./task-links";
 
 export interface TaskInput {
   title: string;
@@ -7,6 +9,7 @@ export interface TaskInput {
   dueDate: string;
   status: WorkItemStatus;
 }
+
 export class TaskModal extends Modal {
   private title = "";
   private project = "";
@@ -25,6 +28,7 @@ export class TaskModal extends Modal {
     this.dueDate = initial?.dueDate ?? "";
     this.status = initial?.status ?? defaultStatus;
   }
+
   onOpen(): void {
     const { contentEl } = this;
     contentEl.createEl("h2", { text: this.initial ? "Edit work item" : "New work item" });
@@ -121,7 +125,9 @@ export class ProgressModal extends Modal {
 }
 
 export class TextEntryModal extends Modal {
-  private text = "";
+  private textareaEl!: HTMLTextAreaElement;
+  private suggestionsEl!: HTMLElement;
+  private suggestionsRequest = 0;
 
   constructor(
     app: App,
@@ -129,6 +135,7 @@ export class TextEntryModal extends Modal {
     private readonly placeholder: string,
     private readonly submitLabel: string,
     private readonly onSubmit: (text: string) => void,
+    private readonly loadTaskSuggestions?: () => Promise<TaskLinkSuggestion[]>,
   ) {
     super(app);
   }
@@ -136,26 +143,136 @@ export class TextEntryModal extends Modal {
   onOpen(): void {
     const { contentEl } = this;
     contentEl.createEl("h2", { text: this.title });
-    new Setting(contentEl)
-      .setName("内容")
-      .addTextArea((textarea) => {
-        textarea.setPlaceholder(this.placeholder);
-        textarea.inputEl.rows = 5;
-        textarea.onChange((value) => (this.text = value));
+    this.textareaEl = contentEl.createEl("textarea", {
+      cls: "worktrace-entry-textarea",
+      attr: {
+        placeholder: `${this.placeholder}（输入 @ 可引用任务）`,
+        rows: "7",
+        "aria-label": this.title,
+      },
+    });
+    this.textareaEl.addEventListener("input", () => {
+      void this.refreshTaskSuggestions().catch((error: unknown) =>
+        new Notice(`Could not load task references: ${error instanceof Error ? error.message : String(error)}`),
+      );
+    });
+    this.suggestionsEl = contentEl.createDiv({ cls: "worktrace-entry-suggestions" });
+    this.suggestionsEl.hide();
+
+    const actions = contentEl.createDiv({ cls: "worktrace-modal-actions" });
+    const submit = actions.createEl("button", { text: this.submitLabel, cls: "mod-cta" });
+    submit.addEventListener("click", () => {
+      const value = this.textareaEl.value.trim();
+      if (!value) {
+        new Notice("内容不能为空。");
+        return;
+      }
+      this.onSubmit(value);
+      this.close();
+    });
+    this.textareaEl.focus();
+  }
+
+  private async refreshTaskSuggestions(): Promise<void> {
+    if (!this.loadTaskSuggestions) return;
+    const requestId = ++this.suggestionsRequest;
+    const cursor = this.textareaEl.selectionStart;
+    const beforeCursor = this.textareaEl.value.slice(0, cursor);
+    const lineStart = beforeCursor.lastIndexOf("\n") + 1;
+    const mention = findTaskMention(beforeCursor.slice(lineStart), cursor - lineStart);
+    if (!mention) {
+      this.suggestionsEl.empty();
+      this.suggestionsEl.hide();
+      return;
+    }
+
+    const query = mention.query.trim().toLocaleLowerCase();
+    const tasks = await this.loadTaskSuggestions();
+    if (requestId !== this.suggestionsRequest) return;
+    const suggestions = (query
+      ? tasks.filter((task) =>
+          `${task.parentTitle ?? ""} ${task.title}`.toLocaleLowerCase().includes(query)
+        )
+      : tasks).slice(0, 20);
+    this.suggestionsEl.empty();
+    if (suggestions.length === 0) {
+      this.suggestionsEl.hide();
+      return;
+    }
+
+    this.suggestionsEl.show();
+    for (const suggestion of suggestions) {
+      const label = suggestion.parentTitle
+        ? `${suggestion.parentTitle} / ${suggestion.title}`
+        : suggestion.title;
+      const option = this.suggestionsEl.createEl("button", { cls: "worktrace-entry-suggestion" });
+      option.createSpan({ text: label });
+      option.createSpan({ text: suggestion.status, cls: "worktrace-item-meta" });
+      option.addEventListener("mousedown", (event) => event.preventDefault());
+      option.addEventListener("click", () => {
+        const start = lineStart + mention.start;
+        const value = this.textareaEl.value;
+        const replacement = `${formatTaskLink(suggestion)} `;
+        this.textareaEl.value = `${value.slice(0, start)}${replacement}${value.slice(cursor)}`;
+        const nextCursor = start + replacement.length;
+        this.textareaEl.setSelectionRange(nextCursor, nextCursor);
+        this.textareaEl.focus();
+        this.suggestionsEl.empty();
+        this.suggestionsEl.hide();
       });
-    new Setting(contentEl).addButton((button) =>
-      button
-        .setButtonText(this.submitLabel)
-        .setCta()
-        .onClick(() => {
-          const value = this.text.trim();
-          if (!value) {
-            contentEl.createEl("p", { text: "内容不能为空。", cls: "worktrace-error" });
-            return;
-          }
-          this.onSubmit(value);
-          this.close();
-        }),
+    }
+  }
+}
+
+export interface ManagedDocumentEntry {
+  id: string;
+  section: string;
+  label: string;
+}
+
+export class DocumentEntryManagerModal extends Modal {
+  private listEl!: HTMLElement;
+
+  constructor(
+    app: App,
+    private readonly title: string,
+    private readonly load: () => Promise<ManagedDocumentEntry[]>,
+    private readonly remove: (entry: ManagedDocumentEntry) => Promise<void>,
+  ) {
+    super(app);
+  }
+
+  onOpen(): void {
+    this.contentEl.createEl("h2", { text: this.title });
+    this.listEl = this.contentEl.createDiv({ cls: "worktrace-entry-manager-list" });
+    void this.refresh().catch((error: unknown) =>
+      new Notice(`Could not load entries: ${error instanceof Error ? error.message : String(error)}`),
     );
+  }
+
+  private async refresh(): Promise<void> {
+    const entries = await this.load();
+    this.listEl.empty();
+    if (entries.length === 0) {
+      this.listEl.createEl("p", { text: "No WorkTrace-added entries.", cls: "worktrace-empty" });
+      return;
+    }
+
+    for (const entry of entries) {
+      const row = this.listEl.createDiv({ cls: "worktrace-entry-manager-row" });
+      const content = row.createDiv({ cls: "worktrace-entry-manager-content" });
+      content.createEl("strong", { text: entry.section });
+      content.createEl("div", { text: entry.label });
+      const remove = row.createEl("button", { text: "删除" });
+      remove.addEventListener("click", () => {
+        remove.disabled = true;
+        void this.remove(entry)
+          .then(() => this.refresh())
+          .catch((error: unknown) => {
+            remove.disabled = false;
+            new Notice(`Could not delete entry: ${error instanceof Error ? error.message : String(error)}`);
+          });
+      });
+    }
   }
 }

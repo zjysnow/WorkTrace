@@ -44,7 +44,12 @@ import {
 } from "./helper-updater";
 import { helperUpdateAvailable } from "./helper-release";
 import { resolveBridgeExecutable } from "./bridge-path";
-import { ProgressModal, TaskModal, TextEntryModal } from "./task-modal";
+import {
+  DocumentEntryManagerModal,
+  ProgressModal,
+  TaskModal,
+  TextEntryModal,
+} from "./task-modal";
 import type { TaskInput } from "./task-modal";
 import { SubtaskEditModal, SubtaskManagerModal } from "./subtask-modal";
 import type { SubtaskInput } from "./subtask-modal";
@@ -61,7 +66,9 @@ import {
   getIsoWeek,
   isAfterNineLocal,
   localDateKey,
+  listManagedEntries,
   localizeDailyHeadings,
+  removeManagedEntry,
   replaceManagedBlock,
   replaceWeeklySummary,
   shouldSendDailyLogReminder,
@@ -146,25 +153,7 @@ export default class WorkTracePlugin extends Plugin {
     this.registerEditorSuggest(new WorkTraceTaskSuggest(
       this.app,
       () => normalizePath(this.settings.weeksFolder.trim()),
-      async () => {
-        const parents = await this.loadItems();
-        return parents.flatMap((parent) => [
-          {
-            id: parent.id,
-            title: parent.title,
-            status: this.statusLabel(parent.status),
-            filePath: parent.filePath,
-          },
-          ...parent.subtasks.map((subtask) => ({
-            id: subtask.id,
-            title: subtask.title,
-            status: this.statusLabel(subtask.status),
-            filePath: parent.filePath,
-            parentTitle: parent.title,
-            blockId: subtaskBlockId(subtask.id),
-          })),
-        ]);
-      },
+      () => this.loadTaskLinkSuggestions(),
     ));
     this.configureSyncTimer();
     this.app.workspace.onLayoutReady(() => {
@@ -939,6 +928,10 @@ export default class WorkTracePlugin extends Plugin {
         "填写临时事项、协作内容及处理结果",
       ),
     );
+    const manageEntries = element.createEl("button", { text: "管理/删除工作记录" });
+    manageEntries.addEventListener("click", () =>
+      this.openManagedEntryManager(sourcePath, "日报工作记录"),
+    );
   }
 
   private renderWeeklyActions(element: HTMLElement, sourcePath: string): void {
@@ -958,6 +951,10 @@ export default class WorkTracePlugin extends Plugin {
         "填写计划事项或需要跟进的内容",
       ),
     );
+    const managePlan = element.createEl("button", { text: "管理/删除新增计划" });
+    managePlan.addEventListener("click", () =>
+      this.openManagedEntryManager(sourcePath, "本周计划条目"),
+    );
   }
 
   private openDocumentEntryModal(
@@ -970,15 +967,60 @@ export default class WorkTracePlugin extends Plugin {
       void this.appendDocumentEntry(filePath, heading, text).catch((error: unknown) =>
         this.reportError("Could not add document content", error),
       );
-    }).open();
+    }, () => this.loadTaskLinkSuggestions()).open();
   }
 
   private async appendDocumentEntry(filePath: string, heading: string, text: string): Promise<void> {
     const file = this.app.vault.getAbstractFileByPath(filePath);
     if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
-    const entry = `- ${formatLocalDate()} — ${text.split(/\r?\n/).join("\n  ")}`;
+    const entryId = crypto.randomUUID();
+    const marker = `<!-- worktrace-entry:${entryId} -->`;
+    const isDailyWorkEntry = heading === "## 工作记录" || heading === "## 临时工作与协作";
+    const prefix = isDailyWorkEntry
+      ? `${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date())} — `
+      : "";
+    const lines = text.split(/\r?\n/);
+    const entry = `- ${prefix}${lines[0]} ${marker}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
     await this.app.vault.process(file, (contents) => appendSectionEntry(contents, heading, entry));
     new Notice("Added to the note.");
+  }
+
+  private openManagedEntryManager(filePath: string, title: string): void {
+    const manager = new DocumentEntryManagerModal(
+      this.app,
+      title,
+      async () => {
+        const file = this.app.vault.getAbstractFileByPath(filePath);
+        if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
+        return listManagedEntries(await this.app.vault.read(file));
+      },
+      async (entry) => {
+        const file = this.app.vault.getAbstractFileByPath(filePath);
+        if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
+        await this.app.vault.process(file, (contents) => removeManagedEntry(contents, entry.id));
+      },
+    );
+    manager.open();
+  }
+
+  private async loadTaskLinkSuggestions(): Promise<TaskLinkSuggestion[]> {
+    const parents = await this.loadItems();
+    return parents.flatMap((parent) => [
+      {
+        id: parent.id,
+        title: parent.title,
+        status: this.statusLabel(parent.status),
+        filePath: parent.filePath,
+      },
+      ...parent.subtasks.map((subtask) => ({
+        id: subtask.id,
+        title: subtask.title,
+        status: this.statusLabel(subtask.status),
+        filePath: parent.filePath,
+        parentTitle: parent.title,
+        blockId: subtaskBlockId(subtask.id),
+      })),
+    ]);
   }
 
   private async refreshWeeklySummary(filePath: string): Promise<void> {

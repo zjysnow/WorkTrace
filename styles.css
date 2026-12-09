@@ -113,6 +113,112 @@
   padding: 8px 0;
 }
 
+.worktrace-document-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.worktrace-entry-textarea {
+  box-sizing: border-box;
+  display: block;
+  min-height: 180px;
+  resize: vertical;
+  width: 100%;
+}
+
+.worktrace-entry-suggestions {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.worktrace-entry-suggestion {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  text-align: left;
+  width: 100%;
+}
+
+.worktrace-modal-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.worktrace-entry-manager-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.worktrace-entry-manager-row {
+  align-items: flex-start;
+  border-bottom: 1px solid var(--background-modifier-border);
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 8px 0;
+}
+
+.worktrace-entry-manager-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.worktrace-document-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.worktrace-entry-textarea {
+  box-sizing: border-box;
+  display: block;
+  min-height: 180px;
+  resize: vertical;
+  width: 100%;
+}
+
+.worktrace-entry-suggestions {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.worktrace-entry-suggestion {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  text-align: left;
+  width: 100%;
+}
+
+.worktrace-modal-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
 .worktrace-dashboard-title {
   background: none;
   border: 0;
