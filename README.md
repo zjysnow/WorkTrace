@@ -16,6 +16,7 @@ WorkTrace 是一个 macOS-only Obsidian 插件：在 Obsidian 中管理跨周任
 - 周报包含上周任务状态变化和每日工作记录的确定性汇总，以及供用户填写的本周计划，不调用 AI。
 - 每周一 9:00 后创建当周目录和当天日记；其他日期 9:00 后创建当天日记。若 Obsidian 未运行，会在下次启动后补建当前周/当天的文件，不覆盖已有文件。
 - 默认在工作日 17:00 提醒填写当天工作记录；可在设置中关闭或修改时间，也可切换系统通知与 Obsidian 内通知。
+- WorkTrace 设置提供桥接程序更新检查；确认后从最新 GitHub Release 下载 helper，验证 SHA-256 和 app bundle 签名，再安全替换。
 - 日报不自动记录任务起止时间或工时。你可以通过任务状态、进展日志以及当天日记自行补充工作细节。
 - 可在任务总览或工作面板中完成/重新打开、编辑标题/项目/截止日期/状态和追加进展日志。
 - 可从 EventKit 读取并按账户显示可写 Apple 提醒事项清单（例如 `iCloud — 工作`、`Exchange — Tasks`）；用户必须显式选择一个目标清单，WorkTrace 只在所选清单中新建提醒，不会自动创建清单。
@@ -130,5 +131,7 @@ native/build/WorkTraceBridge.app/Contents/MacOS/WorkTraceBridge
 - 周报汇总是规则化拼接，不是 AI 生成；不自动重写已经创建的周报。
 - 每日提醒只在 Obsidian 运行时调度；若当天设定时间时 Obsidian 未运行，会在当天重新打开后补发。若整天都没有打开 Obsidian，则不会发系统级后台提醒。
 - 系统通知需要在 WorkTrace 设置中启用并授予权限。按钮切换为禁用时，WorkTrace 改用 Obsidian 内通知，但不会撤销 macOS 的系统权限；如需撤销权限，请在 macOS 系统设置的通知权限中关闭 Obsidian。
+- 桥接程序可在设置 → **WorkTrace Bridge updates** 中检查并更新；更新前会提示确认，下载只接受 `zjysnow/WorkTrace` 的最新 ARM64 helper Release，并校验 GitHub API 提供的 SHA-256 与 app bundle 签名。旧 helper 未带版本标记时会显示为 unknown，并提供更新到当前 Release 的选项。
+- 桥接程序更新由用户在设置中手动检查并确认；更新器只允许更新插件旁的内置 `WorkTraceBridge.app`，配置了自定义 helper 路径时需先清空该路径。
 - 需在真实 Obsidian Vault 和用户明确授权的测试 Reminders 清单中手动验收端到端行为；构建/单测不会访问个人提醒事项。
 - Agent/MCP 集成、用户自定义模板、重复事项和提醒字段的双端冲突处理尚未实现。

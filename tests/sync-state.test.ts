@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { appendProgressEntry, decideCompletionSync } from "../src/model";
 import { bridgeExecutableInAppBundle, resolveBridgeExecutable } from "../src/bridge-path";
+import { compareVersions, helperUpdateAvailable, parseHelperRelease, sha256Hex } from "../src/helper-release";
 import { findTaskMention, formatTaskLink } from "../src/task-links";
 import { join } from "path";
 import {
@@ -95,6 +96,44 @@ describe("progress log", () => {
         subtaskBlockId("12345678-90ab"),
         "worktrace-subtask-12345678-90ab",
       );
+    });
+
+    it("validates the latest helper release asset and its digest", () => {
+      const digest = "a".repeat(64);
+      assert.deepEqual(parseHelperRelease({
+        tag_name: "v0.2.15",
+        assets: [{
+          name: "WorkTraceBridge-0.2.15-macos-arm64.zip",
+          browser_download_url: "https://github.com/zjysnow/WorkTrace/releases/download/0.2.15/WorkTraceBridge-0.2.15-macos-arm64.zip",
+          digest: `sha256:${digest}`,
+        }],
+      }), {
+        version: "0.2.15",
+        asset: {
+          name: "WorkTraceBridge-0.2.15-macos-arm64.zip",
+          downloadUrl: "https://github.com/zjysnow/WorkTrace/releases/download/0.2.15/WorkTraceBridge-0.2.15-macos-arm64.zip",
+          sha256: digest,
+        },
+      });
+      assert.throws(() => parseHelperRelease({
+        tag_name: "0.2.15",
+        assets: [{
+          name: "WorkTraceBridge-0.2.15-macos-arm64.zip",
+          browser_download_url: "https://evil.example/bridge.zip",
+          digest: `sha256:${digest}`,
+        }],
+      }), /trusted WorkTrace GitHub release URL/);
+      assert.equal(sha256Hex(new TextEncoder().encode("worktrace")), "47930670905486d683b2317daeb12f47e504858f1eed44cbfddbb07ea437c6ad");
+    });
+
+    it("compares helper semantic versions", () => {
+      assert.equal(compareVersions("0.2.15", "0.2.14"), 1);
+      assert.equal(compareVersions("1.0.0", "0.9.9"), 1);
+      assert.equal(compareVersions("0.2.14", "0.2.14"), 0);
+      assert.equal(compareVersions("0.2.13", "0.2.14"), -1);
+      assert.equal(helperUpdateAvailable("0.2.14", "0.2.15"), true);
+      assert.equal(helperUpdateAvailable("0.2.15", "0.2.14"), false);
+      assert.equal(helperUpdateAvailable(null, "0.2.14"), true);
     });
 
     it("suggests task references after @ without treating email addresses as mentions", () => {

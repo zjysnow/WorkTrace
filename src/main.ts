@@ -2,6 +2,7 @@ import {
   App,
   FileSystemAdapter,
   MarkdownView,
+  Modal,
   Notice,
   Plugin,
   PluginSettingTab,
@@ -12,7 +13,7 @@ import {
   parseYaml,
 } from "obsidian";
 import { existsSync } from "fs";
-import { join } from "path";
+import { join, resolve } from "path";
 import {
   appendProgressEntry,
   decideCompletionSync,
@@ -30,6 +31,12 @@ import {
   type WorkTraceSettings,
 } from "./model";
 import { EventKitBridge } from "./bridge";
+import {
+  fetchLatestHelperRelease,
+  installHelperRelease,
+  readInstalledHelperVersion,
+} from "./helper-updater";
+import { helperUpdateAvailable } from "./helper-release";
 import { resolveBridgeExecutable } from "./bridge-path";
 import { ProgressModal, TaskModal } from "./task-modal";
 import type { TaskInput } from "./task-modal";
@@ -56,6 +63,7 @@ import {
 export default class WorkTracePlugin extends Plugin {
   settings: WorkTraceSettings = DEFAULT_SETTINGS;
   private syncInProgress = false;
+  private helperUpdateInProgress = false;
   private syncInterval: number | undefined;
 
   async onload(): Promise<void> {
@@ -179,6 +187,7 @@ export default class WorkTracePlugin extends Plugin {
   }
 
   async fetchReminderLists(): Promise<ReminderList[]> {
+    if (this.helperUpdateInProgress) throw new Error("Wait for the WorkTrace Bridge update to finish.");
     const response = await this.bridge.request({ action: "lists" });
     return response.lists ?? [];
   }
@@ -271,6 +280,54 @@ export default class WorkTracePlugin extends Plugin {
       undefined,
       vaultBasePath,
     );
+  }
+
+  get pluginDirectoryPath(): string {
+    const pluginDirectory = this.manifest.dir ??
+      join(this.app.vault.configDir, "plugins", this.manifest.id);
+    const vaultBasePath = this.app.vault.adapter instanceof FileSystemAdapter
+      ? this.app.vault.adapter.getBasePath()
+      : process.cwd();
+    return resolve(vaultBasePath, pluginDirectory);
+  }
+
+  get bundledBridgeAppPath(): string {
+    return join(this.pluginDirectoryPath, "WorkTraceBridge.app");
+  }
+
+  async checkForHelperUpdate(): Promise<void> {
+    if (this.settings.bridgeExecutable.trim()) {
+      throw new Error("Clear the custom bridge path first to update the bundled helper.");
+    }
+    if (this.syncInProgress || this.helperUpdateInProgress) {
+      throw new Error("Wait for the current Reminders operation to finish before checking for updates.");
+    }
+
+    const release = await fetchLatestHelperRelease();
+    const installedVersion = await readInstalledHelperVersion(this.bundledBridgeAppPath);
+    if (!helperUpdateAvailable(installedVersion, release.version)) {
+      new Notice(`WorkTrace Bridge is up to date (${installedVersion}).`);
+      return;
+    }
+    new HelperUpdateConfirmModal(this.app, installedVersion, release.version, async () => {
+      if (this.syncInProgress || this.helperUpdateInProgress) {
+        new Notice("Wait for the current Reminders operation to finish before updating the helper.");
+        return;
+      }
+      this.helperUpdateInProgress = true;
+      try {
+        await installHelperRelease(
+          this.pluginDirectoryPath,
+          this.bundledBridgeAppPath,
+          release,
+        );
+        new Notice(`WorkTrace Bridge updated to ${release.version}.`);
+      } catch (error) {
+        this.reportError("Could not update WorkTrace Bridge", error);
+      } finally {
+        this.helperUpdateInProgress = false;
+      }
+    }).open();
   }
 
   private getViewActions(): WorkTraceViewActions {
@@ -1037,7 +1094,7 @@ export default class WorkTracePlugin extends Plugin {
   }
 
   private async syncReminders(showSuccess: boolean): Promise<void> {
-    if (this.syncInProgress) return;
+    if (this.syncInProgress || this.helperUpdateInProgress) return;
 
     this.syncInProgress = true;
     try {
@@ -1260,6 +1317,25 @@ class WorkTraceSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("WorkTrace Bridge updates")
+      .setDesc(this.plugin.settings.bridgeExecutable.trim()
+        ? "Clear the custom executable path above to update the bundled helper."
+        : "Check the latest GitHub Release. The download is SHA-256 verified and requires confirmation before replacing the bundled helper.")
+      .addButton((button) =>
+        button
+          .setButtonText("Check for helper updates")
+          .setDisabled(Boolean(this.plugin.settings.bridgeExecutable.trim()))
+          .onClick(() => {
+            button.setDisabled(true);
+            void this.plugin.checkForHelperUpdate()
+              .catch((error: unknown) =>
+                new Notice(`Could not check for helper updates: ${error instanceof Error ? error.message : String(error)}`, 10_000),
+              )
+              .finally(() => button.setDisabled(Boolean(this.plugin.settings.bridgeExecutable.trim())));
+          }),
+      );
+
+    new Setting(containerEl)
       .setName("Sync interval (minutes)")
       .setDesc("Set to 0 to disable automatic polling. Manual sync remains available.")
       .addText((text) =>
@@ -1319,5 +1395,40 @@ class WorkTraceSettingTab extends PluginSettingTab {
         .setCta()
         .onClick(() => void this.plugin.syncNow()),
     );
+  }
+}
+
+class HelperUpdateConfirmModal extends Modal {
+  constructor(
+    app: App,
+    private readonly installedVersion: string | null,
+    private readonly latestVersion: string,
+    private readonly onConfirm: () => Promise<void>,
+  ) {
+    super(app);
+  }
+
+  onOpen(): void {
+    this.contentEl.createEl("h2", { text: "Update WorkTrace Bridge?" });
+    const installed = this.installedVersion ?? "unknown";
+    this.contentEl.createEl("p", {
+      text: `Installed version: ${installed}. Latest version: ${this.latestVersion}.`,
+    });
+    this.contentEl.createEl("p", {
+      text: "The release will be downloaded from GitHub, SHA-256 verified, and the current helper will be restored if replacement fails.",
+    });
+    new Setting(this.contentEl)
+      .addButton((button) =>
+        button.setButtonText("Cancel").onClick(() => this.close()),
+      )
+      .addButton((button) =>
+        button
+          .setButtonText("Download and update")
+          .setCta()
+          .onClick(() => {
+            button.setDisabled(true);
+            void this.onConfirm().finally(() => this.close());
+          }),
+      );
   }
 }
