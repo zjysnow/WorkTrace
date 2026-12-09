@@ -28,6 +28,12 @@ export interface EditableManagedEntry extends ManagedDocumentEntry {
   text: string;
 }
 
+export interface ManagedEntryPosition {
+  id: string;
+  section: string;
+  itemIndex: number;
+}
+
 function urgencyForIcon(icon: string): TaskUrgency | undefined {
   if (icon === "🔴") return "high";
   if (icon === "🟠") return "medium";
@@ -48,20 +54,10 @@ function stripManagedStatus(label: string): string {
     .trimEnd();
 }
 
-export function managedEntryAnchor(entryId: string): string {
-  return `<span class="worktrace-entry-anchor" id="worktrace-entry-anchor-${entryId}"></span>`;
-}
-
-export function ensureManagedEntryAnchors(markdown: string): string {
+export function stripManagedEntryAnchors(markdown: string): string {
   return markdown.replace(
-    /<!-- worktrace-entry:([a-f0-9-]+) -->/gi,
-    (marker, entryId: string) => {
-      const anchor = managedEntryAnchor(entryId);
-      const markerIndex = markdown.indexOf(marker);
-      const lineEnd = markdown.indexOf("\n", markerIndex);
-      const line = markdown.slice(markerIndex, lineEnd < 0 ? markdown.length : lineEnd);
-      return line.includes(anchor) ? marker : `${marker} ${anchor}`;
-    },
+    /\s*<span class="worktrace-entry-anchor" id="worktrace-entry-anchor-[^"]+"><\/span>/g,
+    "",
   );
 }
 
@@ -98,6 +94,38 @@ export function listManagedEntries(markdown: string): ManagedDocumentEntry[] {
     });
   }
   return entries;
+}
+
+export function listManagedEntryPositions(markdown: string): ManagedEntryPosition[] {
+  const positions: ManagedEntryPosition[] = [];
+  let section = "";
+  let itemIndex = 0;
+  let fence: string | undefined;
+  for (const line of markdown.split(/\r?\n/)) {
+    const fenceLine = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceLine) {
+      const currentFence = fenceLine[1][0];
+      if (!fence) fence = currentFence;
+      else if (fence === currentFence) fence = undefined;
+      continue;
+    }
+    if (fence) continue;
+
+    const heading = line.match(/^##\s+(.+?)\s*$/);
+    if (heading) {
+      section = heading[1];
+      itemIndex = 0;
+      continue;
+    }
+
+    if (!/^\s*(?:[-*+]|\d+[.)])\s+/.test(line)) continue;
+    const marker = line.match(/<!-- worktrace-entry:([a-f0-9-]+) -->/i);
+    if (marker && (section === "工作记录" || section === "临时工作与协作")) {
+      positions.push({ id: marker[1], section, itemIndex });
+    }
+    itemIndex += 1;
+  }
+  return positions;
 }
 
 export function getManagedEntry(markdown: string, entryId: string): EditableManagedEntry | undefined {
@@ -157,7 +185,7 @@ export function replaceManagedEntryText(markdown: string, entryId: string, text:
     .map((match) => match[0])
     .filter((comment) => comment !== marker);
   const newLines = text.trim().split(/\r?\n/);
-  const content = `${bullet}${timePrefix}${newLines[0]}${statusIcon ? ` ${statusIcon}` : ""}${urgencyIcon ? ` ${urgencyIcon}` : ""} ${marker} ${managedEntryAnchor(entryId)}${metadata.length ? ` ${metadata.join(" ")}` : ""}`;
+  const content = `${bullet}${timePrefix}${newLines[0]}${statusIcon ? ` ${statusIcon}` : ""}${urgencyIcon ? ` ${urgencyIcon}` : ""} ${marker}${metadata.length ? ` ${metadata.join(" ")}` : ""}`;
   const replacement = [
     content,
     ...newLines.slice(1).map((line) => `  ${line}`),

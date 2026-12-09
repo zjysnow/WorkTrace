@@ -69,22 +69,22 @@ import {
   appendUniqueSectionEntry,
   appendManagedEntryText,
   appendSectionEntry,
-  ensureManagedEntryAnchors,
   getManagedEntry,
   ensureActionCodeBlock,
   ensureTemporaryTaskIndicators,
   getIsoWeek,
   isAfterNineLocal,
   localDateKey,
+  listManagedEntryPositions,
   listManagedEntries,
   localizeDailyHeadings,
-  managedEntryAnchor,
   removeManagedEntry,
   removeDailyWorkProgress,
   replaceManagedBlock,
   replaceManagedEntryText,
   replaceWeeklySummary,
   setManagedEntryStatus,
+  stripManagedEntryAnchors,
   shouldSendDailyLogReminder,
   setManagedEntryUrgency,
   temporaryTaskSection,
@@ -172,7 +172,7 @@ export default class WorkTracePlugin extends Plugin {
     });
     this.registerMarkdownPostProcessor((element, context) => {
       if (context.frontmatter?.type === "worktrace-daily") {
-        this.renderDailyEntryControls(element, context.sourcePath);
+        return this.renderDailyEntryControls(element, context.sourcePath);
       }
     });
     this.registerMarkdownCodeBlockProcessor("worktrace-weekly-actions", (_source, element, context) => {
@@ -1012,11 +1012,19 @@ export default class WorkTracePlugin extends Plugin {
     element.dataset.worktraceDailySource = sourcePath;
   }
 
-  private renderDailyEntryControls(element: HTMLElement, sourcePath: string): void {
+  private async renderDailyEntryControls(element: HTMLElement, sourcePath: string): Promise<void> {
+    const sourceFile = this.app.vault.getAbstractFileByPath(sourcePath);
+    if (!(sourceFile instanceof TFile)) return;
+    const positions = listManagedEntryPositions(await this.app.vault.read(sourceFile));
+    const entryIdByPosition = new Map(
+      positions.map((entry) => [`${entry.section}:${entry.itemIndex}`, entry.id]),
+    );
     let section = "";
+    let itemIndex = 0;
     for (const node of Array.from(element.querySelectorAll<HTMLElement>("h2, li"))) {
       if (node.tagName === "H2") {
         section = node.textContent?.trim() ?? "";
+        itemIndex = 0;
         if (section !== "工作记录" && section !== "临时工作与协作") continue;
         if (node.dataset.worktraceAddControl) continue;
 
@@ -1052,9 +1060,8 @@ export default class WorkTracePlugin extends Plugin {
         (section !== "工作记录" && section !== "临时工作与协作") ||
         node.dataset.worktraceEntryControls
       ) continue;
-      const anchor = node.querySelector<HTMLElement>(".worktrace-entry-anchor");
-      const entryId = anchor?.id.match(/^worktrace-entry-anchor-([a-f0-9-]+)$/)?.[1] ??
-        node.innerHTML.match(/<!--\s*worktrace-entry:([a-f0-9-]+)\s*-->/i)?.[1];
+      const entryId = entryIdByPosition.get(`${section}:${itemIndex}`);
+      itemIndex += 1;
       if (!entryId) continue;
 
       node.addClass("worktrace-managed-daily-entry");
@@ -1184,7 +1191,7 @@ export default class WorkTracePlugin extends Plugin {
       ? ` <!-- worktrace-temp-task:${entryId} --> <!-- worktrace-temp-status:${status} -->`
       : "";
     const lines = text.split(/\r?\n/);
-    const entry = `- ${prefix}${lines[0]}${statusSuffix}${urgencySuffix} ${marker} ${managedEntryAnchor(entryId)}${taskMetadata}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
+    const entry = `- ${prefix}${lines[0]}${statusSuffix}${urgencySuffix} ${marker}${taskMetadata}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
     await this.app.vault.process(file, (contents) => appendSectionEntry(contents, heading, entry));
     if (heading === "## 工作记录") {
       await this.syncDailyWorkEntryToTaskPages(file, entryId, text);
@@ -1388,7 +1395,7 @@ export default class WorkTracePlugin extends Plugin {
     const dailyFile = this.app.vault.getAbstractFileByPath(dailyPath);
     if (dailyFile instanceof TFile) {
       const daily = await this.app.vault.read(dailyFile);
-      const prepared = ensureManagedEntryAnchors(
+      const prepared = stripManagedEntryAnchors(
         ensureTemporaryTaskIndicators(
           ensureActionCodeBlock(localizeDailyHeadings(daily), "worktrace-daily-actions"),
         ),
@@ -1455,7 +1462,7 @@ export default class WorkTracePlugin extends Plugin {
         const statusIcon = taskStatusIcon(entry.status);
         const entryId = crypto.randomUUID();
         const carryMarker = `<!-- worktrace-temp-carry:${taskId} -->`;
-        const line = `- ${title} ${statusIcon}${urgency} <!-- worktrace-entry:${entryId} --> ${managedEntryAnchor(entryId)} <!-- worktrace-temp-task:${taskId} --> <!-- worktrace-temp-status:${entry.status} --> ${carryMarker}`;
+        const line = `- ${title} ${statusIcon}${urgency} <!-- worktrace-entry:${entryId} --> <!-- worktrace-temp-task:${taskId} --> <!-- worktrace-temp-status:${entry.status} --> ${carryMarker}`;
         return appendUniqueSectionEntry(updated, heading, line, carryMarker);
       }, contents);
     });

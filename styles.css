@@ -167,10 +167,6 @@
   margin: 0 0 8px;
 }
 
-.worktrace-entry-anchor {
-  display: none;
-}
-
 .worktrace-daily-entry-controls {
   display: inline-flex;
   gap: 6px;

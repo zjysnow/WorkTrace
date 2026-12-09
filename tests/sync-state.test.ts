@@ -29,13 +29,12 @@ import {
   buildWeeklyReport,
   extractSectionEntries,
   ensureActionCodeBlock,
-  ensureManagedEntryAnchors,
   ensureTemporaryTaskIndicators,
   getIsoWeek,
   getManagedEntry,
+  listManagedEntryPositions,
   listManagedEntries,
   localizeDailyHeadings,
-  managedEntryAnchor,
   removeManagedEntry,
   replaceManagedBlock,
   replaceManagedEntryText,
@@ -51,6 +50,7 @@ import {
   summarizePreviousWeek,
   taskFileName,
   upsertDailyWorkProgress,
+  stripManagedEntryAnchors,
 } from "../src/worklog";
 
 describe("completion synchronization", () => {
@@ -258,7 +258,7 @@ describe("progress log", () => {
         [
           "## 工作记录",
           "",
-          "- 13:19 — [[Tasks/task|Task]] Updated <!-- worktrace-entry:abc123 --> <span class=\"worktrace-entry-anchor\" id=\"worktrace-entry-anchor-abc123\"></span>",
+          "- 13:19 — [[Tasks/task|Task]] Updated <!-- worktrace-entry:abc123 -->",
           "  Second line",
           "",
           "## 临时工作与协作",
@@ -277,7 +277,7 @@ describe("progress log", () => {
       });
       assert.match(
         replaceManagedEntryText(note, "def456", "Revised temporary item\nSecond detail"),
-        /- 13:20 — Revised temporary item 🔄 🔴 <!-- worktrace-entry:def456 --> <span class="worktrace-entry-anchor" id="worktrace-entry-anchor-def456"><\/span> <!-- worktrace-temp-task:def456 --> <!-- worktrace-temp-status:in-progress -->\n  Second detail/,
+        /- 13:20 — Revised temporary item 🔄 🔴 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:def456 --> <!-- worktrace-temp-status:in-progress -->\n  Second detail/,
       );
     });
 
@@ -292,7 +292,7 @@ describe("progress log", () => {
         [
           "## 工作记录",
           "",
-          "- 13:19 — Existing work <!-- worktrace-entry:abc123 --> <span class=\"worktrace-entry-anchor\" id=\"worktrace-entry-anchor-abc123\"></span>",
+          "- 13:19 — Existing work <!-- worktrace-entry:abc123 -->",
           "  Additional detail",
           "  Next step",
         ].join("\n"),
@@ -354,23 +354,29 @@ describe("progress log", () => {
       );
     });
 
-    it("adds stable rendered anchors for existing managed daily entries", () => {
+    it("maps managed daily entries to their list-item positions", () => {
       const note = [
+        "## 今日重点",
+        "- Today focus",
+        "",
         "## 工作记录",
+        "- Manual item",
         "- 09:00 — Work item <!-- worktrace-entry:abc123 -->",
+        "- Manual item",
         "",
         "## 临时工作与协作",
         "- Temporary item <!-- worktrace-entry:def456 -->",
       ].join("\n");
-      const anchored = ensureManagedEntryAnchors(note);
-      assert.match(anchored, /worktrace-entry:abc123 --> <span class="worktrace-entry-anchor" id="worktrace-entry-anchor-abc123"><\/span>/);
-      assert.match(anchored, /worktrace-entry:def456 --> <span class="worktrace-entry-anchor" id="worktrace-entry-anchor-def456"><\/span>/);
-      assert.equal(ensureManagedEntryAnchors(anchored), anchored);
-      assert.equal(managedEntryAnchor("abc123"), '<span class="worktrace-entry-anchor" id="worktrace-entry-anchor-abc123"></span>');
-      assert.deepEqual(listManagedEntries(anchored).map(({ label }) => label), [
-        "09:00 — Work item",
-        "Temporary item",
+      assert.deepEqual(listManagedEntryPositions(note), [
+        { id: "abc123", section: "工作记录", itemIndex: 1 },
+        { id: "def456", section: "临时工作与协作", itemIndex: 0 },
       ]);
+      assert.equal(
+        stripManagedEntryAnchors(
+          '- item <!-- worktrace-entry:abc123 --> <span class="worktrace-entry-anchor" id="worktrace-entry-anchor-abc123"></span>',
+        ),
+        "- item <!-- worktrace-entry:abc123 -->",
+      );
     });
 
     it("carries only in-progress and waiting temporary tasks into the temporary-work section", () => {
