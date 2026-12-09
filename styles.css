@@ -110,16 +110,18 @@
 .worktrace-dashboard-task-cell {
   justify-content: flex-start;
   min-width: 0;
+  width: 100%;
 }
 
 .worktrace-dashboard-task-cell .worktrace-dashboard-title {
   align-self: center;
-  flex: 0 1 auto;
+  flex: 1 1 0;
   justify-content: flex-start;
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
   text-align: left;
+  white-space: normal;
 }
 
 .worktrace-dashboard-status-cell {
