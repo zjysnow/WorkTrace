@@ -1,4 +1,4 @@
-import { App, Modal, Notice, Setting } from "obsidian";
+import { App, Component, MarkdownRenderer, Modal, Notice, Setting } from "obsidian";
 import {
   isTaskUrgency,
   isWorkItemStatus,
@@ -344,6 +344,7 @@ export interface ManagedDocumentEntry {
 
 export class DocumentEntryManagerModal extends Modal {
   private listEl!: HTMLElement;
+  private readonly renderedComponents = new Component();
 
   constructor(
     app: App,
@@ -353,6 +354,7 @@ export class DocumentEntryManagerModal extends Modal {
     private readonly updateUrgency?: (entry: ManagedDocumentEntry, urgency: TaskUrgency) => Promise<void>,
     private readonly updateStatus?: (entry: ManagedDocumentEntry, status: WorkItemStatus) => Promise<void>,
     private readonly editContent?: (entry: ManagedDocumentEntry) => void,
+    private readonly sourcePath = "",
   ) {
     super(app);
   }
@@ -360,12 +362,20 @@ export class DocumentEntryManagerModal extends Modal {
   onOpen(): void {
     this.contentEl.createEl("h2", { text: this.title });
     this.listEl = this.contentEl.createDiv({ cls: "worktrace-entry-manager-list" });
+    this.renderedComponents.load();
     void this.refresh().catch((error: unknown) =>
       new Notice(`Could not load entries: ${error instanceof Error ? error.message : String(error)}`),
     );
   }
 
+  onClose(): void {
+    this.renderedComponents.unload();
+    this.contentEl.empty();
+  }
+
   async refresh(): Promise<void> {
+    this.renderedComponents.unload();
+    this.renderedComponents.load();
     const entries = await this.load();
     this.listEl.empty();
     if (entries.length === 0) {
@@ -375,12 +385,20 @@ export class DocumentEntryManagerModal extends Modal {
 
     for (const entry of entries) {
       const row = this.listEl.createDiv({ cls: "worktrace-entry-manager-row" });
-      const content = row.createDiv({ cls: "worktrace-entry-manager-content" });
-      content.createEl("strong", { text: entry.section });
-      if (entry.time) content.createSpan({ text: entry.time, cls: "worktrace-item-meta" });
-      content.createEl("div", { text: entry.title ?? entry.label, cls: "worktrace-entry-manager-title" });
-      if (entry.content) content.createEl("div", { text: entry.content, cls: "worktrace-entry-manager-body" });
-      const actions = row.createDiv({ cls: "worktrace-entry-manager-actions" });
+      const heading = row.createDiv({ cls: "worktrace-entry-manager-heading" });
+      const titleGroup = heading.createDiv({ cls: "worktrace-entry-manager-title-group" });
+      if (entry.time) titleGroup.createSpan({ text: `${entry.time} —`, cls: "worktrace-item-meta" });
+      const title = titleGroup.createDiv({ cls: "worktrace-entry-manager-title markdown-rendered" });
+      void MarkdownRenderer.render(
+        this.app,
+        entry.title ?? entry.label,
+        title,
+        this.sourcePath,
+        this.renderedComponents,
+      ).catch((error: unknown) =>
+        new Notice(`Could not render entry title: ${error instanceof Error ? error.message : String(error)}`),
+      );
+      const actions = heading.createDiv({ cls: "worktrace-entry-manager-actions" });
       if (this.editContent) {
         const editContent = actions.createEl("button", { text: "编辑内容" });
         editContent.addEventListener("click", () => this.editContent?.(entry));
@@ -439,6 +457,21 @@ export class DocumentEntryManagerModal extends Modal {
               new Notice(`Could not update urgency: ${error instanceof Error ? error.message : String(error)}`);
             });
         });
+      }
+      const content = row.createDiv({ cls: "worktrace-entry-manager-body markdown-rendered" });
+      if (entry.content) {
+        void MarkdownRenderer.render(
+          this.app,
+          entry.content,
+          content,
+          this.sourcePath,
+          this.renderedComponents,
+        ).catch((error: unknown) =>
+          new Notice(`Could not render entry content: ${error instanceof Error ? error.message : String(error)}`),
+        );
+      } else {
+        content.addClass("worktrace-entry-manager-body-empty");
+        content.createSpan({ text: "无内容" });
       }
       const remove = actions.createEl("button", { text: "删除" });
       remove.addEventListener("click", () => {

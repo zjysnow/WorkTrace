@@ -1066,6 +1066,7 @@ export default class WorkTracePlugin extends Plugin {
         void this.openEditDailyEntryContentModal(filePath, entry.id, () => void manager.refresh())
           .catch((error: unknown) => this.reportError("Could not edit daily entry content", error));
       },
+      filePath,
     );
     manager.open();
   }
@@ -1305,6 +1306,8 @@ export default class WorkTracePlugin extends Plugin {
           setManagedEntryStatus(contents, entry.id, status),
         );
       },
+      undefined,
+      filePath,
     );
     manager.open();
   }
