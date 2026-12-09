@@ -202,7 +202,7 @@
 }
 
 .worktrace-entry-manager-row {
-  align-items: flex-start;
+  align-items: center;
   border-bottom: 1px solid var(--background-modifier-border);
   display: flex;
   gap: 12px;
