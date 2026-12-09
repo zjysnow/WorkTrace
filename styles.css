@@ -228,6 +228,10 @@
   width: 56px;
 }
 
+.worktrace-entry-manager-status {
+  width: 96px;
+}
+
 .worktrace-document-actions {
   align-items: center;
   display: flex;

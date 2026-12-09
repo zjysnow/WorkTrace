@@ -1,4 +1,11 @@
-import { taskUrgencyIcon, type StatusHistoryEntry, type TaskUrgency, type WorkItem } from "./model";
+import {
+  isWorkItemStatus,
+  taskUrgencyIcon,
+  type StatusHistoryEntry,
+  type TaskUrgency,
+  type WorkItem,
+  type WorkItemStatus,
+} from "./model";
 
 export interface IsoWeek {
   key: string;
@@ -11,6 +18,8 @@ export interface ManagedDocumentEntry {
   section: string;
   label: string;
   urgency?: TaskUrgency;
+  temporaryTaskId?: string;
+  status?: WorkItemStatus;
 }
 
 function urgencyForIcon(icon: string): TaskUrgency | undefined {
@@ -35,18 +44,24 @@ export function listManagedEntries(markdown: string): ManagedDocumentEntry[] {
     if (heading) section = heading[1];
     const marker = line.match(/<!-- worktrace-entry:([a-f0-9-]+) -->/i);
     if (!marker) continue;
-    const rawLabel = line
-      .replace(marker[0], "")
-      .replace(/^[-*]\s+/, "")
-      .trim();
+    const rawLabel = line.replace(/<!--.*?-->/g, "").replace(/^[-*]\s+/, "").trim();
     const trailingIcon = rawLabel.match(/(🔴|🟠|🔵)\s*$/u)?.[1];
     const legacyIcon = rawLabel.match(/(?:^| — )(🔴|🟠|🔵)\s+(?:高|中|低)紧急度\s+— /u)?.[1];
     const urgency = urgencyForIcon(trailingIcon ?? legacyIcon ?? "");
+    const temporaryTaskId = line.match(/<!-- worktrace-temp-task:([a-f0-9-]+) -->/i)?.[1] ??
+      (section === "临时工作与协作" ? marker[1] : undefined);
+    const rawStatus = line.match(/<!-- worktrace-temp-status:([^ >]+) -->/i)?.[1];
+    const status = rawStatus && isWorkItemStatus(rawStatus)
+      ? rawStatus
+      : temporaryTaskId
+      ? "planned"
+      : undefined;
     entries.push({
       id: marker[1],
       section,
       label: stripManagedUrgency(rawLabel),
       ...(urgency ? { urgency } : {}),
+      ...(temporaryTaskId ? { temporaryTaskId, status } : {}),
     });
   }
   return entries;
@@ -60,20 +75,71 @@ export function setManagedEntryUrgency(
   const lines = markdown.split(/\r?\n/);
   const marker = `<!-- worktrace-entry:${entryId} -->`;
   let section = "Document";
+  let taskId: string | undefined;
+  let targetIndex = -1;
   for (let index = 0; index < lines.length; index += 1) {
     const heading = lines[index].match(/^#{1,6}\s+(.+?)\s*$/);
     if (heading) section = heading[1];
     const markerIndex = lines[index].indexOf(marker);
     if (markerIndex < 0) continue;
-    if (section !== "临时工作与协作") return markdown;
+    taskId = lines[index].match(/<!-- worktrace-temp-task:([a-f0-9-]+) -->/i)?.[1] ??
+      (section === "临时工作与协作" ? entryId : undefined);
+    targetIndex = index;
+    break;
+  }
+  if (!taskId) return markdown;
+
+  const taskMarker = `<!-- worktrace-temp-task:${taskId} -->`;
+  for (let index = 0; index < lines.length; index += 1) {
+    if (index !== targetIndex && !lines[index].includes(taskMarker)) continue;
+    const markerIndex = lines[index].indexOf("<!-- worktrace-entry:");
+    if (markerIndex < 0) continue;
     const entryLine = lines[index].slice(0, markerIndex);
     const bullet = entryLine.match(/^(\s*[-*]\s+)/)?.[1];
-    if (!bullet) return markdown;
+    if (!bullet) continue;
     const label = entryLine.replace(/^(\s*[-*]\s+)/, "");
-    lines[index] = `${bullet}${stripManagedUrgency(label)} ${taskUrgencyIcon(urgency)} ${marker}${lines[index].slice(markerIndex + marker.length)}`;
-    return lines.join("\n");
+    const suffix = lines[index].slice(markerIndex);
+    const taskMetadata = suffix.includes(taskMarker) ? "" : ` ${taskMarker}`;
+    lines[index] = `${bullet}${stripManagedUrgency(label)} ${taskUrgencyIcon(urgency)} ${suffix}${taskMetadata}`;
   }
-  return markdown;
+  return lines.join("\n");
+}
+
+export function setManagedEntryStatus(
+  markdown: string,
+  entryId: string,
+  status: WorkItemStatus,
+): string {
+  const lines = markdown.split(/\r?\n/);
+  const entryMarker = `<!-- worktrace-entry:${entryId} -->`;
+  let section = "Document";
+  let taskId: string | undefined;
+  let targetIndex = -1;
+  for (let index = 0; index < lines.length; index += 1) {
+    const heading = lines[index].match(/^#{1,6}\s+(.+?)\s*$/);
+    if (heading) section = heading[1];
+    if (!lines[index].includes(entryMarker)) continue;
+    taskId = lines[index].match(/<!-- worktrace-temp-task:([a-f0-9-]+) -->/i)?.[1] ??
+      (section === "临时工作与协作" ? entryId : undefined);
+    targetIndex = index;
+    break;
+  }
+  if (!taskId) return markdown;
+
+  const taskMarker = `<!-- worktrace-temp-task:${taskId} -->`;
+  const statusMarker = `<!-- worktrace-temp-status:${status} -->`;
+  for (let index = 0; index < lines.length; index += 1) {
+    if (index !== targetIndex && !lines[index].includes(taskMarker)) continue;
+    let updated = lines[index];
+    if (!updated.includes(taskMarker)) updated = `${updated} ${taskMarker}`;
+    if (/<!-- worktrace-temp-status:[^ >]+ -->/i.test(updated)) {
+      updated = updated.replace(/<!-- worktrace-temp-status:[^ >]+ -->/i, statusMarker);
+    } else {
+      updated = `${updated} ${statusMarker}`;
+    }
+    lines[index] = updated;
+  }
+  return lines.join("\n");
 }
 
 export function removeManagedEntry(markdown: string, entryId: string): string {
@@ -81,11 +147,74 @@ export function removeManagedEntry(markdown: string, entryId: string): string {
   const marker = `<!-- worktrace-entry:${entryId} -->`;
   const start = lines.findIndex((line) => line.includes(marker));
   if (start < 0) return markdown;
+  let section = "Document";
+  for (let index = 0; index <= start; index += 1) {
+    const heading = lines[index].match(/^#{1,6}\s+(.+?)\s*$/);
+    if (heading) section = heading[1];
+  }
+  const temporaryTaskId = lines[start].match(/<!-- worktrace-temp-task:([a-f0-9-]+) -->/i)?.[1] ??
+    (section === "临时工作与协作" ? entryId : undefined);
+  if (temporaryTaskId) {
+    const taskMarker = `<!-- worktrace-temp-task:${temporaryTaskId} -->`;
+    const retained: string[] = [];
+    for (let index = 0; index < lines.length;) {
+      if (!lines[index].includes(marker) && !lines[index].includes(taskMarker)) {
+        retained.push(lines[index]);
+        index += 1;
+        continue;
+      }
+      index += 1;
+      while (index < lines.length && /^ {2,}\S/.test(lines[index])) index += 1;
+    }
+    const tombstone = `<!-- worktrace-temp-task-removed:${temporaryTaskId} -->`;
+    if (!retained.some((line) => line.includes(tombstone))) retained.push(tombstone);
+    const compact = retained.join("\n").replace(/\n{3,}/g, "\n\n");
+    return markdown.endsWith("\n") && !compact.endsWith("\n") ? `${compact}\n` : compact;
+  }
   let end = start + 1;
   while (end < lines.length && /^ {2,}\S/.test(lines[end])) end += 1;
   lines.splice(start, end - start);
   const compact = lines.join("\n").replace(/\n{3,}/g, "\n\n");
   return markdown.endsWith("\n") && !compact.endsWith("\n") ? `${compact}\n` : compact;
+}
+
+export function removedTemporaryTaskIds(markdown: string): Set<string> {
+  return new Set(
+    [...markdown.matchAll(/<!-- worktrace-temp-task-removed:([a-f0-9-]+) -->/gi)]
+      .map((match) => match[1]),
+  );
+}
+
+export function temporaryTaskSection(status: WorkItemStatus): string | undefined {
+  return status === "in-progress" || status === "waiting"
+    ? "## 临时工作与协作"
+    : undefined;
+}
+
+export function temporaryWorkCarryForward(
+  previousMarkdown: string,
+  currentMarkdown: string,
+): ManagedDocumentEntry[] {
+  const currentTaskIds = new Set(
+    listManagedEntries(currentMarkdown)
+      .flatMap((entry) => entry.temporaryTaskId ? [entry.temporaryTaskId] : []),
+  );
+  const removedIds = new Set([
+    ...removedTemporaryTaskIds(previousMarkdown),
+    ...removedTemporaryTaskIds(currentMarkdown),
+  ]);
+  const candidates = new Map<string, ManagedDocumentEntry>();
+  for (const entry of listManagedEntries(previousMarkdown)) {
+    if (
+      !entry.temporaryTaskId ||
+      !entry.status ||
+      !temporaryTaskSection(entry.status) ||
+      currentTaskIds.has(entry.temporaryTaskId) ||
+      removedIds.has(entry.temporaryTaskId)
+    ) continue;
+    candidates.set(entry.temporaryTaskId, entry);
+  }
+  return [...candidates.values()];
 }
 
 export function localDateKey(date: Date): string {

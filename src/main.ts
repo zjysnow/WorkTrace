@@ -75,8 +75,11 @@ import {
   removeManagedEntry,
   replaceManagedBlock,
   replaceWeeklySummary,
+  setManagedEntryStatus,
   shouldSendDailyLogReminder,
   setManagedEntryUrgency,
+  temporaryTaskSection,
+  temporaryWorkCarryForward,
   subtaskBlockId,
   taskFileName,
   summarizePreviousWeek,
@@ -1041,8 +1044,14 @@ export default class WorkTracePlugin extends Plugin {
     placeholder: string,
     includeUrgency = false,
   ): void {
-    new TextEntryModal(this.app, title, placeholder, "添加", (text, urgency) => {
-      void this.appendDocumentEntry(filePath, heading, text, includeUrgency ? urgency : undefined).catch((error: unknown) =>
+    new TextEntryModal(this.app, title, placeholder, "添加", (text, urgency, status) => {
+      void this.appendDocumentEntry(
+        filePath,
+        heading,
+        text,
+        includeUrgency ? urgency : undefined,
+        includeUrgency ? status : undefined,
+      ).catch((error: unknown) =>
         this.reportError("Could not add document content", error),
       );
     }, () => this.loadTaskLinkSuggestions(), includeUrgency).open();
@@ -1053,6 +1062,7 @@ export default class WorkTracePlugin extends Plugin {
     heading: string,
     text: string,
     urgency?: TaskUrgency,
+    status?: WorkItemStatus,
   ): Promise<void> {
     const file = this.app.vault.getAbstractFileByPath(filePath);
     if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
@@ -1063,8 +1073,11 @@ export default class WorkTracePlugin extends Plugin {
       ? `${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date())} — `
       : "";
     const urgencySuffix = urgency ? ` ${taskUrgencyIcon(urgency)}` : "";
+    const taskMetadata = heading === "## 临时工作与协作" && status
+      ? ` <!-- worktrace-temp-task:${entryId} --> <!-- worktrace-temp-status:${status} -->`
+      : "";
     const lines = text.split(/\r?\n/);
-    const entry = `- ${prefix}${lines[0]}${urgencySuffix} ${marker}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
+    const entry = `- ${prefix}${lines[0]}${urgencySuffix} ${marker}${taskMetadata}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
     await this.app.vault.process(file, (contents) => appendSectionEntry(contents, heading, entry));
     new Notice("Added to the note.");
   }
@@ -1088,6 +1101,13 @@ export default class WorkTracePlugin extends Plugin {
         if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
         await this.app.vault.process(file, (contents) =>
           setManagedEntryUrgency(contents, entry.id, urgency),
+        );
+      },
+      async (entry, status) => {
+        const file = this.app.vault.getAbstractFileByPath(filePath);
+        if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
+        await this.app.vault.process(file, (contents) =>
+          setManagedEntryStatus(contents, entry.id, status),
         );
       },
     );
@@ -1153,11 +1173,11 @@ export default class WorkTracePlugin extends Plugin {
       const daily = await this.app.vault.read(dailyFile);
       const prepared = ensureActionCodeBlock(localizeDailyHeadings(daily), "worktrace-daily-actions");
       if (prepared !== daily) await this.app.vault.modify(dailyFile, prepared);
-      await this.addCurrentTasksToDailyNote(dailyFile);
+      await this.addCurrentTasksToDailyNote(dailyFile, date);
     }
   }
 
-  private async addCurrentTasksToDailyNote(file: TFile): Promise<void> {
+  private async addCurrentTasksToDailyNote(file: TFile, date: Date): Promise<void> {
     const items = await this.loadItems();
     const taskEntries = [
       ...collectTasksWithStatus(items, "in-progress").map((task) => ({
@@ -1176,18 +1196,56 @@ export default class WorkTracePlugin extends Plugin {
       !contents.includes(`<!-- worktrace-task:${task.id}:${section} -->`) &&
       !(section === "focus" && contents.includes(`<!-- worktrace-task:${task.id} -->`))
     );
-    if (missingTasks.length === 0) return;
-    await this.app.vault.process(file, (contents) =>
-      missingTasks.reduce(
-        (updated, { task, section, heading }) => appendUniqueSectionEntry(
-          updated,
-          heading,
-          formatDailyTaskEntryInSection(task, section),
-          `<!-- worktrace-task:${task.id}:${section} -->`,
+    if (missingTasks.length > 0) {
+      await this.app.vault.process(file, (contents) =>
+        missingTasks.reduce(
+          (updated, { task, section, heading }) => appendUniqueSectionEntry(
+            updated,
+            heading,
+            formatDailyTaskEntryInSection(task, section),
+            `<!-- worktrace-task:${task.id}:${section} -->`,
+          ),
+          contents,
         ),
-        contents,
-      ),
-    );
+      );
+    }
+    await this.addTemporaryWorkToDailyNote(file, date);
+  }
+
+  private async addTemporaryWorkToDailyNote(file: TFile, date: Date): Promise<void> {
+    const previousFile = this.findPreviousDailyNote(date);
+    if (!previousFile) return;
+    const previousContents = await this.app.vault.read(previousFile);
+    const currentContents = await this.app.vault.read(file);
+    if (temporaryWorkCarryForward(previousContents, currentContents).length === 0) return;
+
+    await this.app.vault.process(file, (contents) => {
+      return temporaryWorkCarryForward(previousContents, contents).reduce((updated, entry) => {
+        const taskId = entry.temporaryTaskId;
+        if (!taskId || !entry.status) return updated;
+        const heading = entry.status ? temporaryTaskSection(entry.status) : undefined;
+        if (!heading) return updated;
+        const title = entry.label.replace(/^\d{1,2}:\d{2}\s+—\s+/, "");
+        const urgency = entry.urgency ? ` ${this.urgencyIcon(entry.urgency)}` : "";
+        const entryId = crypto.randomUUID();
+        const carryMarker = `<!-- worktrace-temp-carry:${taskId} -->`;
+        const line = `- ${title}${urgency} <!-- worktrace-entry:${entryId} --> <!-- worktrace-temp-task:${taskId} --> <!-- worktrace-temp-status:${entry.status} --> ${carryMarker}`;
+        return appendUniqueSectionEntry(updated, heading, line, carryMarker);
+      }, contents);
+    });
+  }
+
+  private findPreviousDailyNote(date: Date): TFile | undefined {
+    const weeksFolder = normalizePath(this.settings.weeksFolder.trim());
+    for (let offset = 1; offset <= 366; offset += 1) {
+      const previousDate = new Date(date);
+      previousDate.setDate(previousDate.getDate() - offset);
+      const week = getIsoWeek(previousDate);
+      const path = normalizePath(`${weeksFolder}/${week.key}/${localDateKey(previousDate)}.md`);
+      const file = this.app.vault.getAbstractFileByPath(path);
+      if (file instanceof TFile) return file;
+    }
+    return undefined;
   }
 
   private async collectPreviousWeekSummary(week: ReturnType<typeof getIsoWeek>): Promise<string> {

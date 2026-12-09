@@ -156,13 +156,14 @@ export class TextEntryModal extends Modal {
   private suggestionsEl!: HTMLElement;
   private suggestionsRequest = 0;
   private urgency: TaskUrgency = "medium";
+  private status: WorkItemStatus = "in-progress";
 
   constructor(
     app: App,
     private readonly title: string,
     private readonly placeholder: string,
     private readonly submitLabel: string,
-    private readonly onSubmit: (text: string, urgency: TaskUrgency) => void,
+    private readonly onSubmit: (text: string, urgency: TaskUrgency, status: WorkItemStatus) => void,
     private readonly loadTaskSuggestions?: () => Promise<TaskLinkSuggestion[]>,
     private readonly includeUrgency = false,
   ) {
@@ -183,6 +184,19 @@ export class TextEntryModal extends Modal {
             .setValue(this.urgency)
             .onChange((value) => {
               if (isTaskUrgency(value)) this.urgency = value;
+            });
+        });
+      new Setting(contentEl)
+        .setName("任务状态")
+        .addDropdown((dropdown) => {
+          dropdown
+            .addOption("planned", "待安排")
+            .addOption("in-progress", "进行中")
+            .addOption("waiting", "等待")
+            .addOption("completed", "已完成")
+            .setValue(this.status)
+            .onChange((value) => {
+              if (isWorkItemStatus(value)) this.status = value;
             });
         });
     }
@@ -210,7 +224,7 @@ export class TextEntryModal extends Modal {
         new Notice("内容不能为空。");
         return;
       }
-      this.onSubmit(value, this.urgency);
+      this.onSubmit(value, this.urgency, this.status);
       this.close();
     });
     this.textareaEl.focus();
@@ -272,6 +286,8 @@ export interface ManagedDocumentEntry {
   section: string;
   label: string;
   urgency?: TaskUrgency;
+  temporaryTaskId?: string;
+  status?: WorkItemStatus;
 }
 
 export class DocumentEntryManagerModal extends Modal {
@@ -283,6 +299,7 @@ export class DocumentEntryManagerModal extends Modal {
     private readonly load: () => Promise<ManagedDocumentEntry[]>,
     private readonly remove: (entry: ManagedDocumentEntry) => Promise<void>,
     private readonly updateUrgency?: (entry: ManagedDocumentEntry, urgency: TaskUrgency) => Promise<void>,
+    private readonly updateStatus?: (entry: ManagedDocumentEntry, status: WorkItemStatus) => Promise<void>,
   ) {
     super(app);
   }
@@ -309,7 +326,35 @@ export class DocumentEntryManagerModal extends Modal {
       content.createEl("strong", { text: entry.section });
       content.createEl("div", { text: entry.label });
       const actions = row.createDiv({ cls: "worktrace-entry-manager-actions" });
-      if (entry.section === "临时工作与协作" && this.updateUrgency) {
+      if (entry.temporaryTaskId && this.updateStatus) {
+        const statusSelect = actions.createEl("select", {
+          cls: "dropdown worktrace-entry-manager-status",
+          attr: { "aria-label": "临时任务状态" },
+        });
+        for (const [value, label] of [
+          ["planned", "待安排"],
+          ["in-progress", "进行中"],
+          ["waiting", "等待"],
+          ["completed", "已完成"],
+        ]) {
+          const option = statusSelect.createEl("option", { text: label });
+          option.value = value;
+        }
+        statusSelect.value = entry.status ?? "planned";
+        statusSelect.addEventListener("change", () => {
+          const status = statusSelect.value;
+          if (!isWorkItemStatus(status)) return;
+          statusSelect.disabled = true;
+          void this.updateStatus?.(entry, status)
+            .then(() => this.refresh())
+            .catch((error: unknown) => {
+              statusSelect.disabled = false;
+              statusSelect.value = entry.status ?? "planned";
+              new Notice(`Could not update status: ${error instanceof Error ? error.message : String(error)}`);
+            });
+        });
+      }
+      if (entry.temporaryTaskId && this.updateUrgency) {
         const urgencySelect = actions.createEl("select", {
           cls: "dropdown worktrace-entry-manager-urgency",
           attr: { "aria-label": "临时工作紧急度" },

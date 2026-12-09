@@ -31,10 +31,14 @@ import {
   localizeDailyHeadings,
   removeManagedEntry,
   replaceManagedBlock,
+  removedTemporaryTaskIds,
+  setManagedEntryStatus,
   setManagedEntryUrgency,
+  temporaryTaskSection,
   shouldSendDailyLogReminder,
   subtaskBlockId,
   replaceWeeklySummary,
+  temporaryWorkCarryForward,
   summarizePreviousWeek,
   taskFileName,
 } from "../src/worklog";
@@ -187,11 +191,15 @@ describe("progress log", () => {
           section: "临时工作与协作",
           label: "12:24 — Legacy entry",
           urgency: "high",
+          temporaryTaskId: "abc123",
+          status: "planned",
         },
         {
           id: "def456",
           section: "临时工作与协作",
           label: "12:25 — New entry",
+          temporaryTaskId: "def456",
+          status: "planned",
         },
       ]);
       assert.equal(
@@ -199,7 +207,7 @@ describe("progress log", () => {
         [
           "## 临时工作与协作",
           "",
-          "- 12:24 — Legacy entry 🔵 <!-- worktrace-entry:abc123 -->",
+          "- 12:24 — Legacy entry 🔵 <!-- worktrace-entry:abc123 --> <!-- worktrace-temp-task:abc123 -->",
           "- 12:25 — New entry <!-- worktrace-entry:def456 -->",
         ].join("\n"),
       );
@@ -209,9 +217,54 @@ describe("progress log", () => {
           "## 临时工作与协作",
           "",
           "- 12:24 — 🔴 高紧急度 — Legacy entry <!-- worktrace-entry:abc123 -->",
-          "- 12:25 — New entry 🟠 <!-- worktrace-entry:def456 -->",
+          "- 12:25 — New entry 🟠 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:def456 -->",
         ].join("\n"),
       );
+    });
+
+    it("updates temporary-task status across today's copies and tombstones deleted tasks", () => {
+      const note = [
+        "## 临时工作与协作",
+        "",
+        "- 12:24 — Original entry 🔴 <!-- worktrace-entry:abc123 --> <!-- worktrace-temp-task:abc123 --> <!-- worktrace-temp-status:in-progress -->",
+        "",
+        "- Continued entry 🔴 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:abc123 --> <!-- worktrace-temp-status:in-progress --> <!-- worktrace-temp-carry:abc123 -->",
+      ].join("\n");
+      const waiting = setManagedEntryStatus(note, "abc123", "waiting");
+      assert.equal((waiting.match(/worktrace-temp-status:waiting/g) ?? []).length, 2);
+      assert.deepEqual(
+        listManagedEntries(waiting).map(({ status }) => status),
+        ["waiting", "waiting"],
+      );
+      assert.equal(temporaryTaskSection("in-progress"), "## 临时工作与协作");
+      assert.equal(temporaryTaskSection("waiting"), "## 临时工作与协作");
+      assert.equal(temporaryTaskSection("planned"), undefined);
+      assert.equal(temporaryTaskSection("completed"), undefined);
+
+      const deleted = removeManagedEntry(waiting, "def456");
+      assert.doesNotMatch(deleted, /Original entry|Continued entry/);
+      assert.deepEqual([...removedTemporaryTaskIds(deleted)], ["abc123"]);
+    });
+
+    it("carries only in-progress and waiting temporary tasks into the temporary-work section", () => {
+      const previous = [
+        "## 临时工作与协作",
+        "- 09:00 — Active <!-- worktrace-entry:abc123 --> <!-- worktrace-temp-task:abc123 --> <!-- worktrace-temp-status:in-progress -->",
+        "- 10:00 — Already here <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:def456 --> <!-- worktrace-temp-status:waiting -->",
+        "- 11:00 — Removed <!-- worktrace-entry:ace456 --> <!-- worktrace-temp-task:ace456 --> <!-- worktrace-temp-status:waiting -->",
+        "- 12:00 — Completed <!-- worktrace-entry:bcd123 --> <!-- worktrace-temp-task:bcd123 --> <!-- worktrace-temp-status:completed -->",
+        "- 13:00 — Planned <!-- worktrace-entry:cde123 --> <!-- worktrace-temp-task:cde123 --> <!-- worktrace-temp-status:planned -->",
+      ].join("\n");
+      const current = [
+        "## 临时工作与协作",
+        "- Already here <!-- worktrace-entry:fed123 --> <!-- worktrace-temp-task:def456 --> <!-- worktrace-temp-status:waiting -->",
+        "<!-- worktrace-temp-task-removed:ace456 -->",
+      ].join("\n");
+      const carry = temporaryWorkCarryForward(previous, current);
+      assert.deepEqual(carry.map(({ temporaryTaskId, status }) => ({ temporaryTaskId, status })), [
+        { temporaryTaskId: "abc123", status: "in-progress" },
+      ]);
+      assert.equal(temporaryTaskSection("waiting"), "## 临时工作与协作");
     });
 
     it("creates a stable Obsidian block reference for each subtask", () => {
