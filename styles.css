@@ -119,9 +119,10 @@
   justify-content: flex-start;
   margin: 0;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: left;
-  white-space: normal;
+  white-space: nowrap;
 }
 
 .worktrace-dashboard-status-cell {
