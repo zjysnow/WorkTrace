@@ -304,37 +304,48 @@ export class DocumentEntryManagerModal extends Modal {
     }
 
     for (const entry of entries) {
-      const row = this.listEl.createDiv({ cls: "worktrace-entry-manager-row" });
+      const row = this.listEl.createDiv({
+        cls: this.updateUrgency
+          ? "worktrace-entry-manager-row worktrace-entry-manager-row-with-urgency"
+          : "worktrace-entry-manager-row",
+      });
       const content = row.createDiv({ cls: "worktrace-entry-manager-content" });
       content.createEl("strong", { text: entry.section });
       content.createEl("div", { text: entry.label });
-      if (entry.section === "临时工作与协作" && this.updateUrgency) {
-        const urgencyControls = row.createDiv({ cls: "worktrace-entry-manager-urgency" });
-        const urgencySelect = urgencyControls.createEl("select", {
-          cls: "dropdown",
-          attr: { "aria-label": "临时工作紧急度" },
+      if (this.updateUrgency) {
+        const hasUrgencyControl = entry.section === "临时工作与协作";
+        const urgencyControls = row.createDiv({
+          cls: hasUrgencyControl
+            ? "worktrace-entry-manager-urgency"
+            : "worktrace-entry-manager-urgency-placeholder",
         });
-        for (const [value, label] of [
-          ["high", "高"],
-          ["medium", "中"],
-          ["low", "低"],
-        ]) {
-          const option = urgencySelect.createEl("option", { text: label });
-          option.value = value;
+        if (hasUrgencyControl) {
+          const urgencySelect = urgencyControls.createEl("select", {
+            cls: "dropdown",
+            attr: { "aria-label": "临时工作紧急度" },
+          });
+          for (const [value, label] of [
+            ["high", "高"],
+            ["medium", "中"],
+            ["low", "低"],
+          ]) {
+            const option = urgencySelect.createEl("option", { text: label });
+            option.value = value;
+          }
+          urgencySelect.value = entry.urgency ?? "medium";
+          const saveUrgency = urgencyControls.createEl("button", { text: "保存紧急度" });
+          saveUrgency.addEventListener("click", () => {
+            const urgency = urgencySelect.value;
+            if (!isTaskUrgency(urgency)) return;
+            saveUrgency.disabled = true;
+            void this.updateUrgency?.(entry, urgency)
+              .then(() => this.refresh())
+              .catch((error: unknown) => {
+                saveUrgency.disabled = false;
+                new Notice(`Could not update urgency: ${error instanceof Error ? error.message : String(error)}`);
+              });
+          });
         }
-        urgencySelect.value = entry.urgency ?? "medium";
-        const saveUrgency = urgencyControls.createEl("button", { text: "保存紧急度" });
-        saveUrgency.addEventListener("click", () => {
-          const urgency = urgencySelect.value;
-          if (!isTaskUrgency(urgency)) return;
-          saveUrgency.disabled = true;
-          void this.updateUrgency?.(entry, urgency)
-            .then(() => this.refresh())
-            .catch((error: unknown) => {
-              saveUrgency.disabled = false;
-              new Notice(`Could not update urgency: ${error instanceof Error ? error.message : String(error)}`);
-            });
-        });
       }
       const remove = row.createEl("button", { text: "删除" });
       remove.addEventListener("click", () => {

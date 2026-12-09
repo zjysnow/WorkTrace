@@ -204,10 +204,14 @@
 .worktrace-entry-manager-row {
   align-items: center;
   border-bottom: 1px solid var(--background-modifier-border);
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 12px;
-  justify-content: space-between;
   padding: 8px 0;
+}
+
+.worktrace-entry-manager-row-with-urgency {
+  grid-template-columns: minmax(0, 1fr) 300px 100px;
 }
 
 .worktrace-entry-manager-content {
@@ -218,8 +222,26 @@
 .worktrace-entry-manager-urgency {
   align-items: center;
   display: flex;
-  flex: 0 0 auto;
   gap: 8px;
+  width: 300px;
+}
+
+.worktrace-entry-manager-urgency select {
+  flex: 0 0 100px;
+}
+
+.worktrace-entry-manager-urgency button {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+
+.worktrace-entry-manager-urgency-placeholder {
+  width: 300px;
+}
+
+.worktrace-entry-manager-row-with-urgency > button {
+  justify-self: end;
+  width: 100px;
 }
 
 .worktrace-document-actions {
