@@ -13,6 +13,7 @@ import { bridgeExecutableInAppBundle, resolveBridgeExecutable } from "../src/bri
 import { compareVersions, helperUpdateAvailable, parseHelperRelease, sha256Hex } from "../src/helper-release";
 import {
   collectTasksWithStatus,
+  extractTaskReferences,
   findTaskMention,
   formatDailyTaskEntry,
   formatDailyTaskEntryInSection,
@@ -21,6 +22,7 @@ import {
 import { join } from "path";
 import {
   addDays,
+  appendManagedEntryText,
   appendSectionEntry,
   appendUniqueSectionEntry,
   buildDailyNote,
@@ -29,10 +31,13 @@ import {
   ensureActionCodeBlock,
   ensureTemporaryTaskIndicators,
   getIsoWeek,
+  getManagedEntry,
   listManagedEntries,
   localizeDailyHeadings,
   removeManagedEntry,
   replaceManagedBlock,
+  replaceManagedEntryText,
+  removeDailyWorkProgress,
   removedTemporaryTaskIds,
   setManagedEntryStatus,
   setManagedEntryUrgency,
@@ -43,6 +48,7 @@ import {
   temporaryWorkCarryForward,
   summarizePreviousWeek,
   taskFileName,
+  upsertDailyWorkProgress,
 } from "../src/worklog";
 
 describe("completion synchronization", () => {
@@ -228,6 +234,82 @@ describe("progress log", () => {
       );
     });
 
+    it("edits managed daily entries while preserving timestamps and task metadata", () => {
+      const note = [
+        "## 工作记录",
+        "",
+        "- 13:19 — [[Tasks/task|Task]] Old text <!-- worktrace-entry:abc123 -->",
+        "  More details",
+        "",
+        "## 临时工作与协作",
+        "",
+        "- 13:20 — Temporary item 🔄 🔴 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:def456 --> <!-- worktrace-temp-status:in-progress -->",
+      ].join("\n");
+      assert.deepEqual(getManagedEntry(note, "abc123"), {
+        id: "abc123",
+        section: "工作记录",
+        label: "13:19 — [[Tasks/task|Task]] Old text",
+        text: "[[Tasks/task|Task]] Old text\nMore details",
+      });
+      assert.equal(
+        replaceManagedEntryText(note, "abc123", "[[Tasks/task|Task]] Updated\nSecond line"),
+        [
+          "## 工作记录",
+          "",
+          "- 13:19 — [[Tasks/task|Task]] Updated <!-- worktrace-entry:abc123 -->",
+          "  Second line",
+          "",
+          "## 临时工作与协作",
+          "",
+          "- 13:20 — Temporary item 🔄 🔴 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:def456 --> <!-- worktrace-temp-status:in-progress -->",
+        ].join("\n"),
+      );
+      assert.deepEqual(getManagedEntry(note, "def456"), {
+        id: "def456",
+        section: "临时工作与协作",
+        label: "13:20 — Temporary item",
+        urgency: "high",
+        temporaryTaskId: "def456",
+        status: "in-progress",
+        text: "Temporary item",
+      });
+      assert.match(
+        replaceManagedEntryText(note, "def456", "Revised temporary item\nSecond detail"),
+        /- 13:20 — Revised temporary item 🔄 🔴 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:def456 --> <!-- worktrace-temp-status:in-progress -->\n  Second detail/,
+      );
+    });
+
+    it("appends follow-up text to the original managed daily entry", () => {
+      const note = [
+        "## 工作记录",
+        "",
+        "- 13:19 — Existing work <!-- worktrace-entry:abc123 -->",
+      ].join("\n");
+      assert.equal(
+        appendManagedEntryText(note, "abc123", "Additional detail\nNext step"),
+        [
+          "## 工作记录",
+          "",
+          "- 13:19 — Existing work <!-- worktrace-entry:abc123 -->",
+          "  Additional detail",
+          "  Next step",
+        ].join("\n"),
+      );
+    });
+
+    it("upserts and removes the matching daily work entry in task progress logs", () => {
+      const initial = "# Task\n\n## Progress log\n\n- Created\n\n## Outcome\n";
+      const once = upsertDailyWorkProgress(initial, "abc123", "2026-12-09 — Did work");
+      assert.match(once, /2026-12-09 — Did work <!-- worktrace-daily-entry:abc123 -->/);
+      const updated = upsertDailyWorkProgress(once, "abc123", "2026-12-09 — Updated work");
+      assert.doesNotMatch(updated, /Did work/);
+      assert.equal((updated.match(/worktrace-daily-entry:abc123/g) ?? []).length, 1);
+      assert.match(updated, /Updated work/);
+      const removed = removeDailyWorkProgress(updated, "abc123");
+      assert.doesNotMatch(removed, /Updated work|worktrace-daily-entry:abc123/);
+      assert.match(removed, /## Outcome/);
+    });
+
     it("updates temporary-task status across today's copies and tombstones deleted tasks", () => {
       const note = [
         "## 临时工作与协作",
@@ -344,6 +426,22 @@ describe("progress log", () => {
         query: "Firmware V4",
       });
       assert.equal(findTaskMention("name@example.com", "name@example.com".length), null);
+    });
+
+    it("extracts parent and subtask references from work-log content", () => {
+      assert.deepEqual(
+        extractTaskReferences(
+          "See [[Tasks/Parent|Parent task]] and [[Tasks/Parent#^worktrace-subtask-123|Parent / Subtask]].",
+        ),
+        [
+          { path: "Tasks/Parent", alias: "Parent task" },
+          {
+            path: "Tasks/Parent",
+            blockId: "worktrace-subtask-123",
+            alias: "Parent / Subtask",
+          },
+        ],
+      );
     });
 
     it("formats parent and subtask references as Obsidian links", () => {

@@ -37,6 +37,7 @@ import {
 } from "./model";
 import { EventKitBridge } from "./bridge";
 import {
+  extractTaskReferences,
   collectTasksWithStatus,
   formatDailyTaskEntry,
   formatDailyTaskEntryInSection,
@@ -66,7 +67,9 @@ import {
   buildDailyNote,
   buildWeeklyReport,
   appendUniqueSectionEntry,
+  appendManagedEntryText,
   appendSectionEntry,
+  getManagedEntry,
   ensureActionCodeBlock,
   ensureTemporaryTaskIndicators,
   getIsoWeek,
@@ -75,7 +78,9 @@ import {
   listManagedEntries,
   localizeDailyHeadings,
   removeManagedEntry,
+  removeDailyWorkProgress,
   replaceManagedBlock,
+  replaceManagedEntryText,
   replaceWeeklySummary,
   setManagedEntryStatus,
   shouldSendDailyLogReminder,
@@ -85,6 +90,7 @@ import {
   subtaskBlockId,
   taskFileName,
   summarizePreviousWeek,
+  upsertDailyWorkProgress,
 } from "./worklog";
 
 export default class WorkTracePlugin extends Plugin {
@@ -161,6 +167,11 @@ export default class WorkTracePlugin extends Plugin {
     });
     this.registerMarkdownCodeBlockProcessor("worktrace-daily-actions", (_source, element, context) => {
       this.renderDailyActions(element, context.sourcePath);
+    });
+    this.registerMarkdownPostProcessor((element, context) => {
+      if (context.frontmatter?.type === "worktrace-daily") {
+        this.renderDailyEntryControls(element, context.sourcePath);
+      }
     });
     this.registerMarkdownCodeBlockProcessor("worktrace-weekly-actions", (_source, element, context) => {
       this.renderWeeklyActions(element, context.sourcePath);
@@ -996,24 +1007,113 @@ export default class WorkTracePlugin extends Plugin {
     newFollowUpTask.addEventListener("click", () =>
       this.openCreateModal(false, undefined, "waiting"),
     );
-    const addWorkLog = element.createEl("button", { text: "记录工作内容" });
-    addWorkLog.addEventListener("click", () =>
-      this.openDocumentEntryModal(sourcePath, "## 工作记录", "记录工作内容", "填写今天做了什么、结果或下一步"),
-    );
-    const addUnplanned = element.createEl("button", { text: "记录临时工作" });
-    addUnplanned.addEventListener("click", () =>
-      this.openDocumentEntryModal(
-        sourcePath,
-        "## 临时工作与协作",
-        "记录临时工作与协作",
-        "填写临时事项、协作内容及处理结果",
-        true,
-      ),
-    );
-    const manageEntries = element.createEl("button", { text: "管理/删除工作记录" });
-    manageEntries.addEventListener("click", () =>
-      this.openManagedEntryManager(sourcePath, "日报工作记录"),
-    );
+    element.dataset.worktraceDailySource = sourcePath;
+  }
+
+  private renderDailyEntryControls(element: HTMLElement, sourcePath: string): void {
+    let section = "";
+    for (const node of Array.from(element.querySelectorAll<HTMLElement>("h2, li"))) {
+      if (node.tagName === "H2") {
+        section = node.textContent?.trim() ?? "";
+        if (section !== "工作记录" && section !== "临时工作与协作") continue;
+        if (node.dataset.worktraceAddControl) continue;
+
+        const button = node.createEl("button", {
+          text: section === "工作记录" ? "＋ 添加记录" : "＋ 添加临时工作",
+          cls: "worktrace-daily-section-add",
+        });
+        node.insertAdjacentElement("afterend", button);
+        const targetSection = section;
+        button.addEventListener("click", () => {
+          if (targetSection === "工作记录") {
+            this.openDocumentEntryModal(
+              sourcePath,
+              "## 工作记录",
+              "记录工作内容",
+              "填写今天做了什么、结果或下一步",
+            );
+          } else {
+            this.openDocumentEntryModal(
+              sourcePath,
+              "## 临时工作与协作",
+              "记录临时工作",
+              "填写临时事项、协作内容及处理结果",
+              true,
+            );
+          }
+        });
+        node.dataset.worktraceAddControl = "true";
+        continue;
+      }
+
+      if (
+        (section !== "工作记录" && section !== "临时工作与协作") ||
+        node.dataset.worktraceEntryControls
+      ) continue;
+      const marker = node.innerHTML.match(/<!--\s*worktrace-entry:([a-f0-9-]+)\s*-->/i);
+      if (!marker) continue;
+
+      node.addClass("worktrace-managed-daily-entry");
+      const controls = node.createSpan({ cls: "worktrace-daily-entry-controls" });
+      const append = controls.createEl("button", { text: "追加" });
+      append.addEventListener("click", (event: MouseEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        void this.openAppendDailyEntryModal(sourcePath, marker[1]).catch((error: unknown) =>
+          this.reportError("Could not append to daily entry", error),
+        );
+      });
+      const edit = controls.createEl("button", { text: "编辑" });
+      edit.addEventListener("click", (event: MouseEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        void this.openEditDailyEntryModal(sourcePath, marker[1]).catch((error: unknown) =>
+          this.reportError("Could not edit daily entry", error),
+        );
+      });
+      const remove = controls.createEl("button", { text: "删除" });
+      remove.addEventListener("click", (event: MouseEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        void this.deleteDailyEntry(sourcePath, marker[1]).catch((error: unknown) =>
+          this.reportError("Could not delete daily entry", error),
+        );
+      });
+      node.dataset.worktraceEntryControls = "true";
+    }
+  }
+
+  private async openAppendDailyEntryModal(filePath: string, entryId: string): Promise<void> {
+    const file = this.app.vault.getAbstractFileByPath(filePath);
+    if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
+    const entry = getManagedEntry(await this.app.vault.read(file), entryId);
+    if (!entry || (entry.section !== "工作记录" && entry.section !== "临时工作与协作")) {
+      throw new Error("This is not a WorkTrace-managed daily work entry.");
+    }
+    new TextEntryModal(
+      this.app,
+      "追加记录内容",
+      "填写需要追加到此条目的内容",
+      "追加",
+      (text) => {
+        void this.appendToDailyEntry(filePath, entryId, text).catch((error: unknown) =>
+          this.reportError("Could not append to daily entry", error),
+        );
+      },
+      () => this.loadTaskLinkSuggestions(),
+    ).open();
+  }
+
+  private async appendToDailyEntry(filePath: string, entryId: string, text: string): Promise<void> {
+    const file = this.app.vault.getAbstractFileByPath(filePath);
+    if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
+    await this.app.vault.process(file, (contents) => appendManagedEntryText(contents, entryId, text));
+    const entry = getManagedEntry(await this.app.vault.read(file), entryId);
+    if (!entry) throw new Error("Daily entry no longer exists.");
+    if (entry.section === "工作记录") {
+      await this.syncDailyWorkEntryToTaskPages(file, entryId, entry.text);
+    }
+    new Notice("Content appended to the daily entry.");
   }
 
   private renderWeeklyActions(element: HTMLElement, sourcePath: string): void {
@@ -1082,7 +1182,117 @@ export default class WorkTracePlugin extends Plugin {
     const lines = text.split(/\r?\n/);
     const entry = `- ${prefix}${lines[0]}${statusSuffix}${urgencySuffix} ${marker}${taskMetadata}${lines.slice(1).map((line) => `\n  ${line}`).join("")}`;
     await this.app.vault.process(file, (contents) => appendSectionEntry(contents, heading, entry));
+    if (heading === "## 工作记录") {
+      await this.syncDailyWorkEntryToTaskPages(file, entryId, text);
+    }
     new Notice("Added to the note.");
+  }
+
+  private async openEditDailyEntryModal(filePath: string, entryId: string): Promise<void> {
+    const file = this.app.vault.getAbstractFileByPath(filePath);
+    if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
+    const entry = getManagedEntry(await this.app.vault.read(file), entryId);
+    if (!entry || (entry.section !== "工作记录" && entry.section !== "临时工作与协作")) {
+      throw new Error("This is not a WorkTrace-managed daily work entry.");
+    }
+    new TextEntryModal(
+      this.app,
+      entry.section === "工作记录" ? "编辑工作记录" : "编辑临时工作",
+      "填写工作内容",
+      "保存",
+      (text, urgency, status) => {
+        void this.updateDailyEntry(filePath, entryId, text, urgency, status).catch((error: unknown) =>
+          this.reportError("Could not save daily entry", error),
+        );
+      },
+      () => this.loadTaskLinkSuggestions(),
+      entry.section === "临时工作与协作",
+      entry.text,
+      entry.urgency ?? "medium",
+      entry.status ?? "planned",
+    ).open();
+  }
+
+  private async updateDailyEntry(
+    filePath: string,
+    entryId: string,
+    text: string,
+    urgency: TaskUrgency,
+    status: WorkItemStatus,
+  ): Promise<void> {
+    const file = this.app.vault.getAbstractFileByPath(filePath);
+    if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
+    const current = getManagedEntry(await this.app.vault.read(file), entryId);
+    if (!current) throw new Error("Daily entry no longer exists.");
+    await this.app.vault.process(file, (contents) => {
+      let updated = replaceManagedEntryText(contents, entryId, text);
+      if (current.temporaryTaskId) {
+        updated = setManagedEntryStatus(updated, entryId, status);
+        updated = setManagedEntryUrgency(updated, entryId, urgency);
+      }
+      return updated;
+    });
+    if (current.section === "工作记录") {
+      await this.syncDailyWorkEntryToTaskPages(file, entryId, text);
+    }
+    new Notice("Daily entry updated.");
+  }
+
+  private async deleteDailyEntry(filePath: string, entryId: string): Promise<void> {
+    const file = this.app.vault.getAbstractFileByPath(filePath);
+    if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
+    const entry = getManagedEntry(await this.app.vault.read(file), entryId);
+    if (!entry) throw new Error("Daily entry no longer exists.");
+    if (entry.section === "工作记录") {
+      await this.syncDailyWorkEntryToTaskPages(file, entryId, "", true);
+    }
+    await this.app.vault.process(file, (contents) => removeManagedEntry(contents, entryId));
+    new Notice("Daily entry deleted.");
+  }
+
+  private async syncDailyWorkEntryToTaskPages(
+    dailyFile: TFile,
+    entryId: string,
+    text: string,
+    remove = false,
+  ): Promise<void> {
+    const parents = await this.loadItems();
+    const targetPaths = new Set<string>();
+    if (!remove) {
+      for (const reference of extractTaskReferences(text)) {
+        const destination = this.app.metadataCache.getFirstLinkpathDest(reference.path, dailyFile.path);
+        if (!(destination instanceof TFile)) continue;
+        const parent = parents.find((item) => item.filePath === destination.path);
+        if (!parent) continue;
+        if (
+          reference.blockId &&
+          !parent.subtasks.some((subtask) => subtaskBlockId(subtask.id) === reference.blockId)
+        ) continue;
+        targetPaths.add(parent.filePath);
+      }
+    }
+
+    const frontmatter = this.readFrontmatter(await this.app.vault.read(dailyFile));
+    const date = this.stringValue(frontmatter.date) || dailyFile.basename;
+    const syncedEntry = `${date} — ${text}`;
+    const taskPaths = new Set(parents.map((item) => item.filePath));
+    for (const taskPath of taskPaths) {
+      const taskFile = this.app.vault.getAbstractFileByPath(taskPath);
+      if (!(taskFile instanceof TFile)) continue;
+      let changed = false;
+      await this.app.vault.process(taskFile, (contents) => {
+        const updated = !remove && targetPaths.has(taskPath)
+          ? upsertDailyWorkProgress(contents, entryId, syncedEntry)
+          : removeDailyWorkProgress(contents, entryId);
+        changed = updated !== contents;
+        return updated;
+      });
+      if (changed) {
+        await this.updateFrontmatter(taskFile.path, (properties) => {
+          properties.updatedAt = new Date().toISOString();
+        });
+      }
+    }
   }
 
   private openManagedEntryManager(filePath: string, title: string): void {

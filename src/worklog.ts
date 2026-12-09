@@ -1,4 +1,5 @@
 import {
+  appendProgressEntry,
   isWorkItemStatus,
   taskStatusIcon,
   taskUrgencyIcon,
@@ -21,6 +22,10 @@ export interface ManagedDocumentEntry {
   urgency?: TaskUrgency;
   temporaryTaskId?: string;
   status?: WorkItemStatus;
+}
+
+export interface EditableManagedEntry extends ManagedDocumentEntry {
+  text: string;
 }
 
 function urgencyForIcon(icon: string): TaskUrgency | undefined {
@@ -72,6 +77,79 @@ export function listManagedEntries(markdown: string): ManagedDocumentEntry[] {
     });
   }
   return entries;
+}
+
+export function getManagedEntry(markdown: string, entryId: string): EditableManagedEntry | undefined {
+  const lines = markdown.split(/\r?\n/);
+  const marker = `<!-- worktrace-entry:${entryId} -->`;
+  let section = "Document";
+  for (let index = 0; index < lines.length; index += 1) {
+    const heading = lines[index].match(/^#{1,6}\s+(.+?)\s*$/);
+    if (heading) section = heading[1];
+    if (!lines[index].includes(marker)) continue;
+    const entry = listManagedEntries(markdown).find((candidate) => candidate.id === entryId);
+    if (!entry) return undefined;
+    const prefix = lines[index].slice(0, lines[index].indexOf(marker));
+    const bullet = prefix.replace(/^(\s*[-*]\s+)/, "");
+    const text = [
+      bullet
+        .trimEnd()
+        .replace(/^\d{1,2}:\d{2}\s+—\s+/, "")
+        .replace(/\s+(?:🔴|🟠|🔵)\s*$/u, "")
+        .replace(/\s+(?:📌|🔄|⏳|✅)\s*$/u, "")
+        .replace(/ — (?:🔴|🟠|🔵)\s+(?:高|中|低)紧急度\s+— /gu, " — ")
+        .trimEnd(),
+      ...collectManagedContinuation(lines, index),
+    ].join("\n").trim();
+    return { ...entry, section, text };
+  }
+  return undefined;
+}
+
+function collectManagedContinuation(lines: string[], start: number): string[] {
+  const continuation: string[] = [];
+  for (let index = start + 1; index < lines.length && /^ {2,}\S/.test(lines[index]); index += 1) {
+    continuation.push(lines[index].replace(/^ {2}/, ""));
+  }
+  return continuation;
+}
+
+export function replaceManagedEntryText(markdown: string, entryId: string, text: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const marker = `<!-- worktrace-entry:${entryId} -->`;
+  const start = lines.findIndex((line) => line.includes(marker));
+  if (start < 0) return markdown;
+  const current = getManagedEntry(markdown, entryId);
+  if (!current) return markdown;
+  const prefixMatch = lines[start].match(/^(\s*[-*]\s+)(\d{1,2}:\d{2}\s+—\s+)?/);
+  if (!prefixMatch) return markdown;
+  const bullet = prefixMatch[1];
+  const timePrefix = prefixMatch[2] ?? "";
+  const originalPrefix = lines[start].slice(0, lines[start].indexOf(marker));
+  const statusIcon = current.temporaryTaskId && current.status
+    ? taskStatusIcon(current.status)
+    : originalPrefix.match(/\s+(📌|🔄|⏳|✅)(?=\s*(?:🔴|🟠|🔵)?\s*$)/u)?.[1];
+  const urgencyIcon = current.urgency
+    ? taskUrgencyIcon(current.urgency)
+    : originalPrefix.match(/\s+(🔴|🟠|🔵)\s*$/u)?.[1];
+  const metadata = [...lines[start].matchAll(/<!--.*?-->/g)]
+    .map((match) => match[0])
+    .filter((comment) => comment !== marker);
+  const newLines = text.trim().split(/\r?\n/);
+  const content = `${bullet}${timePrefix}${newLines[0]}${statusIcon ? ` ${statusIcon}` : ""}${urgencyIcon ? ` ${urgencyIcon}` : ""} ${marker}${metadata.length ? ` ${metadata.join(" ")}` : ""}`;
+  const replacement = [
+    content,
+    ...newLines.slice(1).map((line) => `  ${line}`),
+  ];
+  const end = start + 1 + collectManagedContinuation(lines, start).length;
+  lines.splice(start, end - start, ...replacement);
+  return lines.join("\n");
+}
+
+export function appendManagedEntryText(markdown: string, entryId: string, text: string): string {
+  const entry = getManagedEntry(markdown, entryId);
+  if (!entry || !text.trim()) return markdown;
+  return replaceManagedEntryText(markdown, entryId, `${entry.text}\n${text.trim()}`);
 }
 
 export function ensureTemporaryTaskIndicators(markdown: string): string {
@@ -230,6 +308,29 @@ export function removeManagedEntry(markdown: string, entryId: string): string {
   }
   let end = start + 1;
   while (end < lines.length && /^ {2,}\S/.test(lines[end])) end += 1;
+  lines.splice(start, end - start);
+  const compact = lines.join("\n").replace(/\n{3,}/g, "\n\n");
+  return markdown.endsWith("\n") && !compact.endsWith("\n") ? `${compact}\n` : compact;
+}
+
+export function upsertDailyWorkProgress(markdown: string, entryId: string, text: string): string {
+  const marker = `<!-- worktrace-daily-entry:${entryId} -->`;
+  const entryLines = text.trim().split(/\r?\n/);
+  const entry = `${entryLines[0]} ${marker}${entryLines.slice(1).map((line) => `\n  ${line}`).join("")}`;
+  const lines = markdown.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.includes(marker));
+  if (start < 0) return appendProgressEntry(markdown, entry);
+  const end = start + 1 + collectManagedContinuation(lines, start).length;
+  lines.splice(start, end - start, `- ${entryLines[0]} ${marker}`, ...entryLines.slice(1).map((line) => `  ${line}`));
+  return lines.join("\n");
+}
+
+export function removeDailyWorkProgress(markdown: string, entryId: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const marker = `<!-- worktrace-daily-entry:${entryId} -->`;
+  const start = lines.findIndex((line) => line.includes(marker));
+  if (start < 0) return markdown;
+  const end = start + 1 + collectManagedContinuation(lines, start).length;
   lines.splice(start, end - start);
   const compact = lines.join("\n").replace(/\n{3,}/g, "\n\n");
   return markdown.endsWith("\n") && !compact.endsWith("\n") ? `${compact}\n` : compact;

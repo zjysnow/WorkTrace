@@ -166,8 +166,13 @@ export class TextEntryModal extends Modal {
     private readonly onSubmit: (text: string, urgency: TaskUrgency, status: WorkItemStatus) => void,
     private readonly loadTaskSuggestions?: () => Promise<TaskLinkSuggestion[]>,
     private readonly includeUrgency = false,
+    private readonly initialText = "",
+    initialUrgency: TaskUrgency = "medium",
+    initialStatus: WorkItemStatus = "in-progress",
   ) {
     super(app);
+    this.urgency = initialUrgency;
+    this.status = initialStatus;
   }
 
   onOpen(): void {
@@ -208,6 +213,7 @@ export class TextEntryModal extends Modal {
         "aria-label": this.title,
       },
     });
+    this.textareaEl.value = this.initialText;
     this.textareaEl.addEventListener("input", () => {
       void this.refreshTaskSuggestions().catch((error: unknown) =>
         new Notice(`Could not load task references: ${error instanceof Error ? error.message : String(error)}`),

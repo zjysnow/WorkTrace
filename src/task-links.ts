@@ -14,6 +14,30 @@ export interface TaskMention {
   query: string;
 }
 
+export interface TaskReference {
+  path: string;
+  blockId?: string;
+  alias: string;
+}
+
+export function extractTaskReferences(text: string): TaskReference[] {
+  const references: TaskReference[] = [];
+  for (const match of text.matchAll(/\[\[([^\]\n]+)\]\]/g)) {
+    const [target, alias] = (match[1] ?? "").split("|", 2);
+    if (!target) continue;
+    const separator = target.indexOf("#");
+    const path = (separator < 0 ? target : target.slice(0, separator)).trim();
+    const heading = separator < 0 ? "" : target.slice(separator + 1).trim();
+    if (!path) continue;
+    references.push({
+      path,
+      ...(heading.startsWith("^") ? { blockId: heading.slice(1) } : {}),
+      alias: (alias ?? path.split("/").pop() ?? path).trim(),
+    });
+  }
+  return references;
+}
+
 export function findTaskMention(line: string, cursor: number): TaskMention | null {
   const beforeCursor = line.slice(0, cursor);
   const match = beforeCursor.match(/(?:^|\s)@([^\n]*)$/);
