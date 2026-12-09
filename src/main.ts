@@ -865,7 +865,7 @@ export default class WorkTracePlugin extends Plugin {
       });
       row.createSpan({
         text: this.statusLabel(item.status),
-        cls: "worktrace-dashboard-status",
+        cls: "worktrace-dashboard-status worktrace-dashboard-status-cell",
       });
       const actions = row.createDiv({ cls: "worktrace-item-actions" });
       const edit = actions.createEl("button", { text: "Edit" });

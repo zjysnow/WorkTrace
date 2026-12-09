@@ -69,17 +69,26 @@
 }
 
 .worktrace-dashboard-task-cell {
+  justify-content: flex-start;
   min-width: 0;
 }
 
 .worktrace-dashboard-task-cell .worktrace-dashboard-title {
+  align-self: center;
+  flex: 0 1 auto;
+  justify-content: flex-start;
+  margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
   text-align: left;
 }
 
-.worktrace-dashboard-status {
+.worktrace-dashboard-status-cell {
   color: var(--text-muted);
+  display: block;
+  justify-content: flex-start;
+  justify-self: start;
+  margin: 0;
   text-align: left;
 }
 
@@ -120,7 +129,7 @@
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .worktrace-dashboard-status {
+  .worktrace-dashboard-status-cell {
     grid-column: 1;
     margin-left: 28px;
   }
