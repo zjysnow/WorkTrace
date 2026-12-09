@@ -333,15 +333,15 @@ export class DocumentEntryManagerModal extends Modal {
             option.value = value;
           }
           urgencySelect.value = entry.urgency ?? "medium";
-          const saveUrgency = urgencyControls.createEl("button", { text: "保存紧急度" });
-          saveUrgency.addEventListener("click", () => {
+          urgencySelect.addEventListener("change", () => {
             const urgency = urgencySelect.value;
             if (!isTaskUrgency(urgency)) return;
-            saveUrgency.disabled = true;
+            urgencySelect.disabled = true;
             void this.updateUrgency?.(entry, urgency)
               .then(() => this.refresh())
               .catch((error: unknown) => {
-                saveUrgency.disabled = false;
+                urgencySelect.disabled = false;
+                urgencySelect.value = entry.urgency ?? "medium";
                 new Notice(`Could not update urgency: ${error instanceof Error ? error.message : String(error)}`);
               });
           });
