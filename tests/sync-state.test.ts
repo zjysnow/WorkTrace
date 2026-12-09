@@ -18,10 +18,12 @@ import {
   buildDailyNote,
   buildWeeklyReport,
   extractSectionEntries,
+  ensureActionCodeBlock,
   getIsoWeek,
   replaceManagedBlock,
   shouldSendDailyLogReminder,
   subtaskBlockId,
+  replaceWeeklySummary,
   summarizePreviousWeek,
   taskFileName,
 } from "../src/worklog";
@@ -70,8 +72,9 @@ describe("progress log", () => {
     it("creates templates for a daily work note and a weekly report with a manual plan", () => {
       const daily = buildDailyNote(new Date("2026-12-07T12:00:00"));
       assert.match(daily, /type: worktrace-daily/);
-      assert.match(daily, /## Today's focus/);
-      assert.match(daily, /## Work log/);
+      assert.match(daily, /```worktrace-daily-actions/);
+      assert.match(daily, /## 今日重点/);
+      assert.match(daily, /## 工作记录/);
 
       const week = getIsoWeek(new Date("2026-12-07T12:00:00"));
       const report = buildWeeklyReport(week, "- Finished the launch checklist");
@@ -80,14 +83,28 @@ describe("progress log", () => {
       assert.match(report, /## 本周计划/);
     });
 
+    it("adds action blocks idempotently and refreshes only the generated weekly summary", () => {
+      const withActions = ensureActionCodeBlock("# Daily\n\n## 今日重点\n", "worktrace-daily-actions");
+      assert.equal(
+        ensureActionCodeBlock(withActions, "worktrace-daily-actions"),
+        withActions,
+      );
+      const week = getIsoWeek(new Date("2026-12-07T12:00:00"));
+      const report = buildWeeklyReport(week, "- Old summary");
+      const refreshed = replaceWeeklySummary(report, "- Refreshed summary");
+      assert.match(refreshed, /Refreshed summary/);
+      assert.doesNotMatch(refreshed, /Old summary/);
+      assert.match(refreshed, /## 本周计划[\s\S]*### 优先目标/);
+    });
+
     it("does not duplicate daily entries when the same task is inserted twice", () => {
       const initial = buildDailyNote(new Date("2026-12-07T12:00:00"));
-      const marker = "<!-- worktrace-task:task-id -->";
+      const marker = "<!-- worktrace-task:task-id:focus -->";
       const entry = `- [[Tasks/task-id|Task]] ${marker}`;
-      const once = appendUniqueSectionEntry(initial, "## Today's focus", entry, marker);
-      const twice = appendUniqueSectionEntry(once, "## Today's focus", entry, marker);
-      assert.equal(extractSectionEntries(twice, "## Today's focus").length, 1);
-      assert.match(twice, /worktrace-task:task-id -->\n\n## Work log/);
+      const once = appendUniqueSectionEntry(initial, "## 今日重点", entry, marker);
+      const twice = appendUniqueSectionEntry(once, "## 今日重点", entry, marker);
+      assert.equal(extractSectionEntries(twice, "## 今日重点").length, 1);
+      assert.match(twice, /worktrace-task:task-id:focus -->\n\n## 工作记录/);
     });
 
     it("uses a readable task title in the filename and sanitizes path characters", () => {

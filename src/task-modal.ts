@@ -17,12 +17,13 @@ export class TaskModal extends Modal {
     app: App,
     private readonly initial: TaskInput | undefined,
     private readonly onSubmit: (input: TaskInput) => void,
+    defaultStatus: WorkItemStatus = "planned",
   ) {
     super(app);
     this.title = initial?.title ?? "";
     this.project = initial?.project ?? "";
     this.dueDate = initial?.dueDate ?? "";
-    this.status = initial?.status ?? "planned";
+    this.status = initial?.status ?? defaultStatus;
   }
   onOpen(): void {
     const { contentEl } = this;
@@ -113,6 +114,46 @@ export class ProgressModal extends Modal {
             return;
           }
           this.onSubmit({ text });
+          this.close();
+        }),
+    );
+  }
+}
+
+export class TextEntryModal extends Modal {
+  private text = "";
+
+  constructor(
+    app: App,
+    private readonly title: string,
+    private readonly placeholder: string,
+    private readonly submitLabel: string,
+    private readonly onSubmit: (text: string) => void,
+  ) {
+    super(app);
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    contentEl.createEl("h2", { text: this.title });
+    new Setting(contentEl)
+      .setName("内容")
+      .addTextArea((textarea) => {
+        textarea.setPlaceholder(this.placeholder);
+        textarea.inputEl.rows = 5;
+        textarea.onChange((value) => (this.text = value));
+      });
+    new Setting(contentEl).addButton((button) =>
+      button
+        .setButtonText(this.submitLabel)
+        .setCta()
+        .onClick(() => {
+          const value = this.text.trim();
+          if (!value) {
+            contentEl.createEl("p", { text: "内容不能为空。", cls: "worktrace-error" });
+            return;
+          }
+          this.onSubmit(value);
           this.close();
         }),
     );

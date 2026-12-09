@@ -81,11 +81,48 @@ export function buildDailyNote(date: Date): string {
   const dateKey = localDateKey(date);
   const week = getIsoWeek(date);
   const weekday = new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(date);
-  return `---\ntype: worktrace-daily\ndate: ${dateKey}\nweek: ${week.key}\n---\n\n# ${dateKey} ${weekday}\n\n## Today's focus\n\n## Work log\n\n## Unplanned work / collaboration\n\n## Follow-up\n\n`;
+  return `---\ntype: worktrace-daily\ndate: ${dateKey}\nweek: ${week.key}\n---\n\n# ${dateKey} ${weekday}\n\n\`\`\`worktrace-daily-actions\n\`\`\`\n\n## 今日重点\n\n## 工作记录\n\n## 临时工作与协作\n\n## 待跟进\n\n`;
 }
 
 export function buildWeeklyReport(week: IsoWeek, previousWeekSummary: string): string {
-  return `---\ntype: worktrace-weekly-report\nweek: ${week.key}\nweekStart: ${week.start}\nweekEnd: ${week.end}\n---\n\n# Weekly report — ${week.key} (${week.start} – ${week.end})\n\n## 上周工作内容总结\n\n${previousWeekSummary || "上周没有可汇总的日记或任务记录。"}\n\n## 本周计划\n\n### 优先目标\n\n1. \n2. \n3. \n\n### 其他计划 / 跟进\n\n\n### 需要支持 / 风险\n\n\n`;
+  return `---\ntype: worktrace-weekly-report\nweek: ${week.key}\nweekStart: ${week.start}\nweekEnd: ${week.end}\n---\n\n# 周报｜${week.key}（${week.start} – ${week.end}）\n\n\`\`\`worktrace-weekly-actions\n\`\`\`\n\n## 上周工作内容总结\n\n<!-- worktrace-weekly-summary:start -->\n${previousWeekSummary || "上周没有可汇总的日记或任务记录。"}\n<!-- worktrace-weekly-summary:end -->\n\n## 本周计划\n\n### 优先目标\n\n1. \n2. \n3. \n\n### 计划任务\n\n<!-- worktrace-weekly-tasks:start -->\n<!-- worktrace-weekly-tasks:end -->\n\n### 其他计划 / 跟进\n\n<!-- worktrace-weekly-plan:start -->\n<!-- worktrace-weekly-plan:end -->\n\n### 需要支持 / 风险\n\n\n`;
+}
+
+export function ensureActionCodeBlock(markdown: string, processor: string): string {
+  const block = `\`\`\`${processor}\n\`\`\``;
+  if (markdown.includes(`\`\`\`${processor}`)) return markdown;
+  const title = /^# .+$/m.exec(markdown);
+  if (!title || title.index === undefined) return `${block}\n\n${markdown}`;
+  const insertAt = title.index + title[0].length;
+  return `${markdown.slice(0, insertAt)}\n\n${block}${markdown.slice(insertAt)}`;
+}
+
+export function localizeDailyHeadings(markdown: string): string {
+  return markdown
+    .replace(/^## Today's focus\s*$/gm, "## 今日重点")
+    .replace(/^## Work log\s*$/gm, "## 工作记录")
+    .replace(/^## Unplanned work \/ collaboration\s*$/gm, "## 临时工作与协作")
+    .replace(/^## Follow-up\s*$/gm, "## 待跟进");
+}
+
+export function replaceWeeklySummary(markdown: string, summary: string): string {
+  const startMarker = "<!-- worktrace-weekly-summary:start -->";
+  const endMarker = "<!-- worktrace-weekly-summary:end -->";
+  const replacement = `${startMarker}\n${summary || "上周没有可汇总的日记或任务记录。"}\n${endMarker}`;
+  const start = markdown.indexOf(startMarker);
+  const end = markdown.indexOf(endMarker, start + startMarker.length);
+  if (start >= 0 && end >= 0) {
+    return `${markdown.slice(0, start)}${replacement}${markdown.slice(end + endMarker.length)}`;
+  }
+
+  const summaryHeading = /^## 上周工作内容总结\s*$/m.exec(markdown);
+  const planHeading = /^## 本周计划\s*$/m.exec(markdown);
+  if (!summaryHeading || summaryHeading.index === undefined) {
+    return `${markdown.trimEnd()}\n\n## 上周工作内容总结\n\n${replacement}\n`;
+  }
+  const contentStart = summaryHeading.index + summaryHeading[0].length;
+  const endIndex = planHeading && planHeading.index > contentStart ? planHeading.index : markdown.length;
+  return `${markdown.slice(0, contentStart)}\n\n${replacement}\n\n${markdown.slice(endIndex).replace(/^\s*/, "")}`;
 }
 
 export function appendSectionEntry(markdown: string, heading: string, entry: string): string {
@@ -147,6 +184,8 @@ export function summarizePreviousWeek(
     ));
   }
   const notes = dailyEntries.flatMap((markdown) => [
+    ...extractSectionEntries(markdown, "## 工作记录"),
+    ...extractSectionEntries(markdown, "## 临时工作与协作"),
     ...extractSectionEntries(markdown, "## Work log"),
     ...extractSectionEntries(markdown, "## Unplanned work / collaboration"),
   ]);

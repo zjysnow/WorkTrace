@@ -44,7 +44,7 @@ import {
 } from "./helper-updater";
 import { helperUpdateAvailable } from "./helper-release";
 import { resolveBridgeExecutable } from "./bridge-path";
-import { ProgressModal, TaskModal } from "./task-modal";
+import { ProgressModal, TaskModal, TextEntryModal } from "./task-modal";
 import type { TaskInput } from "./task-modal";
 import { SubtaskEditModal, SubtaskManagerModal } from "./subtask-modal";
 import type { SubtaskInput } from "./subtask-modal";
@@ -56,10 +56,14 @@ import {
   buildDailyNote,
   buildWeeklyReport,
   appendUniqueSectionEntry,
+  appendSectionEntry,
+  ensureActionCodeBlock,
   getIsoWeek,
   isAfterNineLocal,
   localDateKey,
+  localizeDailyHeadings,
   replaceManagedBlock,
+  replaceWeeklySummary,
   shouldSendDailyLogReminder,
   subtaskBlockId,
   taskFileName,
@@ -132,6 +136,12 @@ export default class WorkTracePlugin extends Plugin {
       void this.renderTaskDashboard(element).catch((error: unknown) =>
         this.reportError("Could not render task overview", error),
       );
+    });
+    this.registerMarkdownCodeBlockProcessor("worktrace-daily-actions", (_source, element, context) => {
+      this.renderDailyActions(element, context.sourcePath);
+    });
+    this.registerMarkdownCodeBlockProcessor("worktrace-weekly-actions", (_source, element, context) => {
+      this.renderWeeklyActions(element, context.sourcePath);
     });
     this.registerEditorSuggest(new WorkTraceTaskSuggest(
       this.app,
@@ -384,12 +394,16 @@ export default class WorkTracePlugin extends Plugin {
     }
   }
 
-  private openCreateModal(addToToday = false, onFinished?: () => void): void {
+  private openCreateModal(
+    addToToday = false,
+    onFinished?: () => void,
+    defaultStatus: WorkItemStatus = "planned",
+  ): void {
     new TaskModal(this.app, undefined, (input) => {
       void this.createItem(input, addToToday)
         .then(() => onFinished?.())
         .catch((error: unknown) => this.reportError("Could not create work item", error));
-    }).open();
+    }, defaultStatus).open();
   }
 
   private openEditModal(item: WorkItem, onFinished?: () => void): void {
@@ -536,7 +550,7 @@ export default class WorkTracePlugin extends Plugin {
     const entry = `- [[${target}|${subtask.title}]] ${marker}`;
     await this.app.vault.process(file, (contents) => {
       if (contents.includes(marker) || contents.includes(legacyMarker)) return contents;
-      return appendUniqueSectionEntry(contents, "## Today's focus", entry, marker);
+      return appendUniqueSectionEntry(contents, "## 今日重点", entry, marker);
     });
     await this.app.workspace.openLinkText(path, "", true);
     new Notice(`Added subtask “${subtask.title}” to today's note.`);
@@ -902,6 +916,83 @@ export default class WorkTracePlugin extends Plugin {
     }
   }
 
+  private renderDailyActions(element: HTMLElement, sourcePath: string): void {
+    element.addClass("worktrace-document-actions");
+    const newFocusTask = element.createEl("button", { text: "新建今日重点任务" });
+    newFocusTask.addEventListener("click", () =>
+      this.openCreateModal(false, undefined, "in-progress"),
+    );
+    const newFollowUpTask = element.createEl("button", { text: "新建待跟进任务" });
+    newFollowUpTask.addEventListener("click", () =>
+      this.openCreateModal(false, undefined, "waiting"),
+    );
+    const addWorkLog = element.createEl("button", { text: "记录工作内容" });
+    addWorkLog.addEventListener("click", () =>
+      this.openDocumentEntryModal(sourcePath, "## 工作记录", "记录工作内容", "填写今天做了什么、结果或下一步"),
+    );
+    const addUnplanned = element.createEl("button", { text: "记录临时工作" });
+    addUnplanned.addEventListener("click", () =>
+      this.openDocumentEntryModal(
+        sourcePath,
+        "## 临时工作与协作",
+        "记录临时工作与协作",
+        "填写临时事项、协作内容及处理结果",
+      ),
+    );
+  }
+
+  private renderWeeklyActions(element: HTMLElement, sourcePath: string): void {
+    element.addClass("worktrace-document-actions");
+    const refreshSummary = element.createEl("button", { text: "刷新上周总结" });
+    refreshSummary.addEventListener("click", () => {
+      void this.refreshWeeklySummary(sourcePath).catch((error: unknown) =>
+        this.reportError("Could not refresh the weekly summary", error),
+      );
+    });
+    const addPlan = element.createEl("button", { text: "添加本周计划" });
+    addPlan.addEventListener("click", () =>
+      this.openDocumentEntryModal(
+        sourcePath,
+        "### 其他计划 / 跟进",
+        "添加本周计划",
+        "填写计划事项或需要跟进的内容",
+      ),
+    );
+  }
+
+  private openDocumentEntryModal(
+    filePath: string,
+    heading: string,
+    title: string,
+    placeholder: string,
+  ): void {
+    new TextEntryModal(this.app, title, placeholder, "添加", (text) => {
+      void this.appendDocumentEntry(filePath, heading, text).catch((error: unknown) =>
+        this.reportError("Could not add document content", error),
+      );
+    }).open();
+  }
+
+  private async appendDocumentEntry(filePath: string, heading: string, text: string): Promise<void> {
+    const file = this.app.vault.getAbstractFileByPath(filePath);
+    if (!(file instanceof TFile)) throw new Error(`Note not found: ${filePath}`);
+    const entry = `- ${formatLocalDate()} — ${text.split(/\r?\n/).join("\n  ")}`;
+    await this.app.vault.process(file, (contents) => appendSectionEntry(contents, heading, entry));
+    new Notice("Added to the note.");
+  }
+
+  private async refreshWeeklySummary(filePath: string): Promise<void> {
+    const file = this.app.vault.getAbstractFileByPath(filePath);
+    if (!(file instanceof TFile)) throw new Error(`Weekly report not found: ${filePath}`);
+    const frontmatter = this.readFrontmatter(await this.app.vault.read(file));
+    const weekStart = this.stringValue(frontmatter.weekStart);
+    if (!weekStart) throw new Error("Weekly report is missing its weekStart metadata.");
+    const week = getIsoWeek(new Date(`${weekStart}T12:00:00`));
+    const summary = await this.collectPreviousWeekSummary(week);
+    await this.app.vault.process(file, (contents) => replaceWeeklySummary(contents, summary));
+    new Notice("Updated the previous-week summary. The weekly plan was left unchanged.");
+  }
+
   private async ensureCalendarNotes(date = new Date(), force = false): Promise<void> {
     if (!force && !isAfterNineLocal(date)) return;
     const week = getIsoWeek(date);
@@ -910,9 +1001,14 @@ export default class WorkTracePlugin extends Plugin {
     await this.ensureFolder(weekFolder);
 
     const reportPath = normalizePath(`${weekFolder}/周报.md`);
-    if (!this.app.vault.getAbstractFileByPath(reportPath)) {
+    let reportFile = this.app.vault.getAbstractFileByPath(reportPath);
+    if (!(reportFile instanceof TFile)) {
       const summary = await this.collectPreviousWeekSummary(week);
-      await this.app.vault.create(reportPath, buildWeeklyReport(week, summary));
+      reportFile = await this.app.vault.create(reportPath, buildWeeklyReport(week, summary));
+    } else {
+      const report = await this.app.vault.read(reportFile);
+      const withActions = ensureActionCodeBlock(report, "worktrace-weekly-actions");
+      if (withActions !== report) await this.app.vault.modify(reportFile, withActions);
     }
 
     const dailyPath = normalizePath(`${weekFolder}/${localDateKey(date)}.md`);
@@ -920,7 +1016,12 @@ export default class WorkTracePlugin extends Plugin {
       await this.app.vault.create(dailyPath, buildDailyNote(date));
     }
     const dailyFile = this.app.vault.getAbstractFileByPath(dailyPath);
-    if (dailyFile instanceof TFile) await this.addCurrentTasksToDailyNote(dailyFile);
+    if (dailyFile instanceof TFile) {
+      const daily = await this.app.vault.read(dailyFile);
+      const prepared = ensureActionCodeBlock(localizeDailyHeadings(daily), "worktrace-daily-actions");
+      if (prepared !== daily) await this.app.vault.modify(dailyFile, prepared);
+      await this.addCurrentTasksToDailyNote(dailyFile);
+    }
   }
 
   private async addCurrentTasksToDailyNote(file: TFile): Promise<void> {
@@ -929,12 +1030,12 @@ export default class WorkTracePlugin extends Plugin {
       ...collectTasksWithStatus(items, "in-progress").map((task) => ({
         task,
         section: "focus" as const,
-        heading: "## Today's focus",
+        heading: "## 今日重点",
       })),
       ...collectTasksWithStatus(items, "waiting").map((task) => ({
         task,
         section: "follow-up" as const,
-        heading: "## Follow-up",
+        heading: "## 待跟进",
       })),
     ];
     const contents = await this.app.vault.read(file);
@@ -1026,7 +1127,7 @@ export default class WorkTracePlugin extends Plugin {
       if (contents.includes(marker) || contents.includes(legacyMarker)) return contents;
       return appendUniqueSectionEntry(
         contents,
-        "## Today's focus",
+        "## 今日重点",
         formatDailyTaskEntry(suggestion),
         marker,
       );
