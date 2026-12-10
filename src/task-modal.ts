@@ -2,6 +2,8 @@ import { App, Component, MarkdownRenderer, Modal, Notice, Setting } from "obsidi
 import {
   isTaskUrgency,
   isWorkItemStatus,
+  temporaryTaskDueDateMissing,
+  type TaskKind,
   type TaskUrgency,
   type WorkItemStatus,
 } from "./model";
@@ -14,6 +16,7 @@ export interface TaskInput {
   dueDate: string;
   status: WorkItemStatus;
   urgency: TaskUrgency;
+  taskKind: TaskKind;
 }
 
 export class TaskModal extends Modal {
@@ -22,12 +25,14 @@ export class TaskModal extends Modal {
   private dueDate = "";
   private status: WorkItemStatus = "planned";
   private urgency: TaskUrgency = "medium";
+  private taskKind: TaskKind = "long-term";
 
   constructor(
     app: App,
     private readonly initial: TaskInput | undefined,
     private readonly onSubmit: (input: TaskInput) => void,
     defaultStatus: WorkItemStatus = "planned",
+    defaultTaskKind: TaskKind = "long-term",
   ) {
     super(app);
     this.title = initial?.title ?? "";
@@ -35,13 +40,38 @@ export class TaskModal extends Modal {
     this.dueDate = initial?.dueDate ?? "";
     this.status = initial?.status ?? defaultStatus;
     this.urgency = initial?.urgency ?? "medium";
+    this.taskKind = initial?.taskKind ?? defaultTaskKind;
   }
 
   onOpen(): void {
     const { contentEl } = this;
     contentEl.createEl("h2", { text: this.initial ? "Edit work item" : "New work item" });
 
-    new Setting(contentEl)
+    let dueDateSetting: Setting | undefined;
+    const taskTypeSetting = new Setting(contentEl).setName("Task type");
+    if (this.initial) {
+      taskTypeSetting.setDesc(this.taskKind === "temporary" ? "临时任务" : "长期任务");
+    } else {
+      taskTypeSetting.addDropdown((dropdown) => {
+        dropdown
+          .addOption("long-term", "长期任务")
+          .addOption("temporary", "临时任务")
+          .setValue(this.taskKind)
+          .onChange((value) => {
+            if (value !== "long-term" && value !== "temporary") return;
+            this.taskKind = value;
+            if (dueDateSetting) {
+              dueDateSetting
+                .setName(value === "temporary" ? "最晚完成日期" : "Due date")
+                .setDesc(value === "temporary"
+                  ? "临时任务必填；将同步为 Apple 提醒事项截止日期。"
+                  : "Optional. Uses your local date.");
+            }
+          });
+      });
+    }
+
+    dueDateSetting = new Setting(contentEl)
       .setName("Title")
       .addText((text) => {
         text.setPlaceholder("What needs to be done?").setValue(this.title);
@@ -56,8 +86,12 @@ export class TaskModal extends Modal {
       );
 
     new Setting(contentEl)
-      .setName("Due date")
-      .setDesc("Optional. Uses your local date.")
+      .setName(this.taskKind === "temporary" ? "最晚完成日期" : "Due date")
+      .setDesc(
+        this.taskKind === "temporary"
+          ? "临时任务必填；将同步为 Apple 提醒事项截止日期。"
+          : "Optional. Uses your local date.",
+      )
       .addText((text) => {
         text.inputEl.type = "date";
         text.setValue(this.dueDate).onChange((value) => (this.dueDate = value));
@@ -100,12 +134,17 @@ export class TaskModal extends Modal {
             this.contentEl.createEl("p", { text: "A title is required.", cls: "worktrace-error" });
             return;
           }
+          if (temporaryTaskDueDateMissing(this.taskKind, this.dueDate)) {
+            this.contentEl.createEl("p", { text: "临时任务需要设置截止日期。", cls: "worktrace-error" });
+            return;
+          }
           this.onSubmit({
             title,
             project: this.project.trim(),
             dueDate: this.dueDate,
             status: this.status,
             urgency: this.urgency,
+            taskKind: this.taskKind,
           });
           this.close();
         }),
@@ -160,6 +199,7 @@ export class TextEntryModal extends Modal {
   private urgency: TaskUrgency = "medium";
   private status: WorkItemStatus = "in-progress";
   private entryTitle = "";
+  private dueDate = "";
 
   constructor(
     app: App,
@@ -171,6 +211,7 @@ export class TextEntryModal extends Modal {
       urgency: TaskUrgency,
       status: WorkItemStatus,
       title?: string,
+      dueDate?: string,
     ) => void,
     private readonly loadTaskSuggestions?: () => Promise<TaskLinkSuggestion[]>,
     private readonly includeUrgency = false,
@@ -180,11 +221,14 @@ export class TextEntryModal extends Modal {
     private readonly includeTitleField = false,
     initialTitle = "",
     private readonly allowEmptyText = false,
+    private readonly includeDueDate = false,
+    initialDueDate = "",
   ) {
     super(app);
     this.urgency = initialUrgency;
     this.status = initialStatus;
     this.entryTitle = initialTitle;
+    this.dueDate = initialDueDate;
   }
 
   onOpen(): void {
@@ -236,6 +280,14 @@ export class TextEntryModal extends Modal {
     if (this.includeTitleField || this.allowEmptyText) {
       contentEl.createEl("label", { text: "内容", cls: "worktrace-entry-content-label" });
     }
+    if (this.includeDueDate) {
+      new Setting(contentEl)
+        .setName("最晚完成日期")
+        .addText((text) => {
+          text.inputEl.type = "date";
+          text.setValue(this.dueDate).onChange((value) => (this.dueDate = value));
+        });
+    }
     this.textareaEl = contentEl.createEl("textarea", {
       cls: "worktrace-entry-textarea",
       attr: {
@@ -268,7 +320,17 @@ export class TextEntryModal extends Modal {
         new Notice("标题不能为空。");
         return;
       }
-      this.onSubmit(value, this.urgency, this.status, this.includeTitleField ? title : undefined);
+      if (this.includeDueDate && !this.dueDate) {
+        new Notice("临时任务需要设置最晚完成日期。");
+        return;
+      }
+      this.onSubmit(
+        value,
+        this.urgency,
+        this.status,
+        this.includeTitleField ? title : undefined,
+        this.includeDueDate ? this.dueDate : undefined,
+      );
       this.close();
     });
     this.textareaEl.focus();

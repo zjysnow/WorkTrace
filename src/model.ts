@@ -1,5 +1,6 @@
 export interface WorkItem {
   id: string;
+  taskKind: TaskKind;
   parentTaskId?: string;
   subtasks: WorkSubtask[];
   title: string;
@@ -31,7 +32,20 @@ export interface WorkSubtask {
 }
 
 export type WorkItemStatus = "planned" | "in-progress" | "waiting" | "completed";
+export type TaskKind = "long-term" | "temporary";
 export type TaskUrgency = "high" | "medium" | "low";
+
+export function taskKindFolderName(kind: TaskKind): string {
+  return kind === "temporary" ? "临时任务" : "长期任务";
+}
+
+export function temporaryTaskDueDateMissing(kind: TaskKind, dueDate: string): boolean {
+  return kind === "temporary" && dueDate.trim().length === 0;
+}
+
+export function taskCanCreateReminder(kind: TaskKind, dueDate: string): boolean {
+  return !temporaryTaskDueDateMissing(kind, dueDate);
+}
 
 export function isTaskUrgency(value: string): value is TaskUrgency {
   return value === "high" || value === "medium" || value === "low";

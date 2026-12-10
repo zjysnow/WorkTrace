@@ -102,9 +102,27 @@
   align-items: center;
   border-bottom: 1px solid var(--background-modifier-border);
   display: grid;
-  gap: 16px;
-  grid-template-columns: minmax(0, 1fr) minmax(120px, 160px) 28px auto;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(110px, 140px) minmax(90px, 110px) 28px auto;
   padding: 8px 0;
+}
+
+.worktrace-dashboard-columns {
+  color: var(--text-muted);
+  display: grid;
+  font-size: var(--font-smaller);
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(110px, 140px) minmax(90px, 110px) 28px auto;
+  padding: 4px 0;
+}
+
+.worktrace-dashboard-columns span:nth-child(4) {
+  grid-column: 4;
+  justify-self: center;
+}
+
+.worktrace-dashboard-columns span:nth-child(5) {
+  justify-self: end;
 }
 
 .worktrace-dashboard-task-cell {
@@ -132,6 +150,11 @@
   justify-self: start;
   margin: 0;
   text-align: left;
+}
+
+.worktrace-dashboard-due-date {
+  color: var(--text-muted);
+  font-size: var(--font-smaller);
 }
 
 .worktrace-dashboard-item > .worktrace-item-actions {
@@ -344,9 +367,18 @@
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .worktrace-dashboard-status-cell {
+  .worktrace-dashboard-columns {
+    display: none;
+  }
+
+  .worktrace-dashboard-status-cell,
+  .worktrace-dashboard-due-date {
     grid-column: 1;
     margin-left: 28px;
+  }
+
+  .worktrace-dashboard-item > .worktrace-dashboard-urgency-cell {
+    grid-column: 2;
   }
 
   .worktrace-dashboard-item > .worktrace-item-actions {

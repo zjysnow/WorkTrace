@@ -4,6 +4,9 @@ import {
   appendProgressEntry,
   decideCompletionSync,
   getTaskMarkdown,
+  taskKindFolderName,
+  taskCanCreateReminder,
+  temporaryTaskDueDateMissing,
   taskStatusIcon,
   taskUrgencyIcon,
   taskUrgencyLabel,
@@ -178,6 +181,14 @@ describe("progress log", () => {
     });
 
     it("uses medium urgency for legacy/invalid values and has labels for all three levels", () => {
+      assert.equal(taskKindFolderName("long-term"), "长期任务");
+      assert.equal(taskKindFolderName("temporary"), "临时任务");
+      assert.equal(temporaryTaskDueDateMissing("temporary", ""), true);
+      assert.equal(temporaryTaskDueDateMissing("temporary", "2026-12-11"), false);
+      assert.equal(temporaryTaskDueDateMissing("long-term", ""), false);
+      assert.equal(taskCanCreateReminder("temporary", ""), false);
+      assert.equal(taskCanCreateReminder("temporary", "2026-12-11"), true);
+      assert.equal(taskCanCreateReminder("long-term", ""), true);
       assert.equal(taskUrgencyValue(undefined), "medium");
       assert.equal(taskUrgencyValue("invalid"), "medium");
       assert.equal(taskUrgencyLabel("high"), "高紧急度");
@@ -533,6 +544,7 @@ describe("progress log", () => {
     it("selects parent and subtask references by status for daily-note sections", () => {
       const parent = {
         id: "parent-1",
+        taskKind: "long-term" as const,
         title: "Firmware support",
         project: "Firmware",
         dueDate: "",
@@ -637,6 +649,7 @@ describe("progress log", () => {
       const week = getIsoWeek(new Date("2026-12-07T12:00:00"));
       const item = {
         id: "task-1",
+        taskKind: "long-term" as const,
         title: "Ship release",
         project: "Project A",
         dueDate: "",

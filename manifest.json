@@ -1,7 +1,7 @@
 {
   "id": "worktrace",
   "name": "WorkTrace",
-  "version": "0.2.39",
+  "version": "0.2.40",
   "minAppVersion": "1.5.0",
   "description": "Track work progress in Obsidian and synchronize reminder completion with Apple Reminders.",
   "author": "WorkTrace",
