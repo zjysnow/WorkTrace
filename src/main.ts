@@ -22,6 +22,7 @@ import {
   getTaskMarkdown,
   isWorkItemStatus,
   taskStatusIcon,
+  taskUrgencyIcon,
   taskUrgencyLabel,
   taskUrgencyValue,
   type BridgeRequest,
@@ -76,6 +77,7 @@ import {
   localDateKey,
   listManagedEntries,
   localizeDailyHeadings,
+  normalizeTemporaryTaskEntry,
   removeManagedEntry,
   removeDailyWorkProgress,
   replaceManagedBlock,
@@ -1423,23 +1425,46 @@ export default class WorkTracePlugin extends Plugin {
     if (!previousFile) return;
     const previousContents = await this.app.vault.read(previousFile);
     const currentContents = await this.app.vault.read(file);
-    if (temporaryWorkCarryForward(previousContents, currentContents).length === 0) return;
+    const previousEntries = listManagedEntries(previousContents).filter((entry) =>
+      entry.temporaryTaskId && entry.status && temporaryTaskSection(entry.status)
+    );
+    const previousByTaskId = new Map(
+      previousEntries.flatMap((entry) => entry.temporaryTaskId ? [[entry.temporaryTaskId, entry] as const] : []),
+    );
 
     await this.app.vault.process(file, (contents) => {
-      return temporaryWorkCarryForward(previousContents, contents).reduce((updated, entry) => {
+      let updated = contents;
+      const currentEntries = listManagedEntries(updated);
+      for (const entry of currentEntries) {
         const taskId = entry.temporaryTaskId;
-        if (!taskId || !entry.status) return updated;
+        if (!taskId || !entry.status || !entry.id) continue;
+        const carryMarker = `<!-- worktrace-temp-carry:${taskId} -->`;
+        if (!updated.includes(carryMarker)) continue;
+        const source = previousByTaskId.get(taskId);
+        if (!source?.status || !temporaryTaskSection(source.status)) continue;
+        updated = normalizeTemporaryTaskEntry(
+          updated,
+          entry.id,
+          source.title ?? source.label.replace(/^\d{1,2}:\d{2}\s+—\s+/, ""),
+          source.status,
+          source.urgency,
+        );
+      }
+
+      return temporaryWorkCarryForward(previousContents, updated).reduce((next, entry) => {
+        const taskId = entry.temporaryTaskId;
+        if (!taskId || !entry.status) return next;
         const heading = entry.status ? temporaryTaskSection(entry.status) : undefined;
-        if (!heading) return updated;
+        if (!heading) return next;
         const title = entry.title ?? entry.label.replace(/^\d{1,2}:\d{2}\s+—\s+/, "");
-        const urgency = entry.urgency ? ` ${this.urgencyIcon(entry.urgency)}` : "";
+        const urgency = entry.urgency ? ` ${taskUrgencyIcon(entry.urgency)}` : "";
         const statusIcon = taskStatusIcon(entry.status);
         const contentLines = entry.content ? entry.content.split(/\r?\n/) : [];
         const entryId = crypto.randomUUID();
         const carryMarker = `<!-- worktrace-temp-carry:${taskId} -->`;
         const line = `- ${title} ${statusIcon}${urgency} <!-- worktrace-entry:${entryId} --> <!-- worktrace-temp-task:${taskId} --> <!-- worktrace-temp-status:${entry.status} --> ${carryMarker}${contentLines.map((content) => `\n  ${content}`).join("")}`;
-        return appendUniqueSectionEntry(updated, heading, line, carryMarker);
-      }, contents);
+        return appendUniqueSectionEntry(next, heading, line, carryMarker);
+      }, updated);
     });
   }
 

@@ -34,6 +34,7 @@ import {
   getManagedEntry,
   listManagedEntries,
   localizeDailyHeadings,
+  normalizeTemporaryTaskEntry,
   replaceManagedEntryContent,
   removeManagedEntry,
   replaceManagedBlock,
@@ -220,7 +221,7 @@ describe("progress log", () => {
         [
           "## 临时工作与协作",
           "",
-          "- 12:24 — Legacy entry 🔵 <!-- worktrace-entry:abc123 --> <!-- worktrace-temp-task:abc123 -->",
+          "- 12:24 — Legacy entry 📌 🔵 <!-- worktrace-entry:abc123 --> <!-- worktrace-temp-task:abc123 --> <!-- worktrace-temp-status:planned -->",
           "- 12:25 — New entry <!-- worktrace-entry:def456 -->",
         ].join("\n"),
       );
@@ -230,7 +231,7 @@ describe("progress log", () => {
           "## 临时工作与协作",
           "",
           "- 12:24 — 🔴 高紧急度 — Legacy entry <!-- worktrace-entry:abc123 -->",
-          "- 12:25 — New entry 🟠 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:def456 -->",
+          "- 12:25 — New entry 📌 🟠 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:def456 --> <!-- worktrace-temp-status:planned -->",
         ].join("\n"),
       );
     });
@@ -366,6 +367,47 @@ describe("progress log", () => {
           "## 临时工作与协作",
           "- Legacy entry 📌 🔴 <!-- worktrace-entry:abc123 --> <!-- worktrace-temp-task:abc123 --> <!-- worktrace-temp-status:planned -->",
           "- Waiting entry ⏳ 🔵 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:def456 --> <!-- worktrace-temp-status:waiting -->",
+        ].join("\n"),
+      );
+    });
+
+    it("normalizes duplicated carry-forward indicators and preserves the source urgency", () => {
+      const duplicated = [
+        "## 临时工作与协作",
+        "- Repeated title 🔄 ● 🔄 🟠 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:abc123 --> <!-- worktrace-temp-status:in-progress --> <!-- worktrace-temp-carry:abc123 -->",
+        "  Existing content",
+      ].join("\n");
+      const normalized = normalizeTemporaryTaskEntry(
+        duplicated,
+        "def456",
+        "Repeated title",
+        "in-progress",
+        "high",
+      );
+      assert.equal(
+        normalized,
+        [
+          "## 临时工作与协作",
+          "- Repeated title 🔄 🔴 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:abc123 --> <!-- worktrace-temp-status:in-progress --> <!-- worktrace-temp-carry:abc123 -->",
+          "  Existing content",
+        ].join("\n"),
+      );
+      assert.equal(
+        normalizeTemporaryTaskEntry(normalized, "def456", "Repeated title", "in-progress", "high"),
+        normalized,
+      );
+    });
+
+    it("repairs duplicate status/urgency icons when preparing an existing daily note", () => {
+      const duplicated = [
+        "## 临时工作与协作",
+        "- Repeated title 🔄 ● 🔄 🟠 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:abc123 --> <!-- worktrace-temp-status:in-progress --> <!-- worktrace-temp-carry:abc123 -->",
+      ].join("\n");
+      assert.equal(
+        ensureTemporaryTaskIndicators(duplicated),
+        [
+          "## 临时工作与协作",
+          "- Repeated title 🔄 🟠 <!-- worktrace-entry:def456 --> <!-- worktrace-temp-task:abc123 --> <!-- worktrace-temp-status:in-progress --> <!-- worktrace-temp-carry:abc123 -->",
         ].join("\n"),
       );
     });
