@@ -182,13 +182,28 @@ export default class WorkTracePlugin extends Plugin {
     });
     this.registerMarkdownPostProcessor((element, context) => {
       if (context.frontmatter?.type !== "worktrace-daily") return;
-      for (const heading of Array.from(
-        element.querySelectorAll<HTMLElement>(".internal-embed h2"),
-      )) {
-        if (heading.textContent?.trim() === "Progress log") {
+      const hideEmbeddedProgressHeadings = (): boolean => {
+        let hidden = false;
+        for (const heading of Array.from(
+          element.querySelectorAll<HTMLElement>(".internal-embed h2"),
+        )) {
+          if (heading.textContent?.trim() !== "Progress log") continue;
           heading.addClass("worktrace-progress-log-heading");
+          hidden = true;
         }
-      }
+        return hidden;
+      };
+      if (hideEmbeddedProgressHeadings()) return;
+
+      const observer = new MutationObserver(() => {
+        if (hideEmbeddedProgressHeadings() || !element.isConnected) observer.disconnect();
+      });
+      observer.observe(element, { childList: true, subtree: true });
+      const timeout = window.setTimeout(() => observer.disconnect(), 5_000);
+      this.register(() => {
+        observer.disconnect();
+        window.clearTimeout(timeout);
+      });
     });
     this.registerMarkdownCodeBlockProcessor("worktrace-weekly-actions", (_source, element, context) => {
       this.renderWeeklyActions(element, context.sourcePath);
