@@ -7,6 +7,10 @@ description: Use when automatically installing WorkTrace code changes into the l
 
 For every WorkTrace source-code change, increment the patch component, validate, build, and install the plugin into `/Users/albert/Documents/WorkTrace/.obsidian/plugins/worktrace` in the same task. Routine changes must not create a GitHub Release, tag, or commit/push solely to install. When the user explicitly asks to publish/release, increment the minor component and reset patch to zero; increment the major component only when explicitly requested or when the user confirms a breaking major release.
 
+## Commit every change
+
+Before completing any task that modifies this repository, create a commit containing all and only the changes made for that task, including documentation, configuration, and skill changes. Validate the changes first as appropriate, stage only the intended paths, and leave pre-existing or unrelated user changes untouched and uncommitted. Do not amend existing commits or push changes unless the user explicitly asks.
+
 ## Validate and install every code change
 
 1. Check `git status --short` and preserve unrelated or uncommitted user changes. Do not stage or commit unrelated files.
