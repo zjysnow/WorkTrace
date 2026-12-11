@@ -260,6 +260,15 @@
   display: none;
 }
 
+.popover.hover-popover:has(.worktrace-task-note-preview) {
+  max-width: min(880px, calc(100vw - 48px));
+  width: min(880px, calc(100vw - 48px));
+}
+
+.popover.hover-popover:has(.worktrace-task-note-preview) .popover-content {
+  max-width: 100%;
+}
+
 .worktrace-progress-history {
   margin-bottom: 16px;
   max-height: 40vh;

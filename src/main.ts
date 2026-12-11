@@ -183,6 +183,11 @@ export default class WorkTracePlugin extends Plugin {
       this.renderDailyActions(element, context.sourcePath);
     });
     this.registerMarkdownPostProcessor((element, context) => {
+      if (typeof context.frontmatter?.worktraceId === "string") {
+        element.addClass("worktrace-task-note-preview");
+      }
+    });
+    this.registerMarkdownPostProcessor((element, context) => {
       if (context.frontmatter?.type !== "worktrace-daily") return;
       if (this.observedDailyPreviews.has(element)) return;
       this.observedDailyPreviews.add(element);
