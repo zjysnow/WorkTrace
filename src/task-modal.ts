@@ -179,51 +179,104 @@ export interface ProgressInput {
   text: string;
 }
 
+export interface ProgressTarget {
+  id: string;
+  label: string;
+  entries: string[];
+}
+
 export class ProgressModal extends Modal {
   private text = "";
+  private readonly renderedComponents = new Component();
+  private historyEl!: HTMLElement;
+  private selectedTargetId: string;
 
   constructor(
     app: App,
-    private readonly entries: string[],
-    private readonly onSubmit: (input: ProgressInput) => void,
+    private readonly targets: ProgressTarget[],
+    initialTargetId: string,
+    private readonly sourcePath: string,
+    private readonly onSubmit: (targetId: string, input: ProgressInput) => void,
   ) {
     super(app);
+    this.selectedTargetId = initialTargetId;
   }
 
   onOpen(): void {
     const { contentEl } = this;
+    this.renderedComponents.load();
     contentEl.createEl("h2", { text: "记录进展" });
-    const history = contentEl.createDiv({ cls: "worktrace-progress-history" });
-    history.createEl("h3", { text: "已有进展" });
-    if (this.entries.length === 0) {
-      history.createEl("p", { text: "暂无进展记录。", cls: "worktrace-empty" });
-    } else {
-      const list = history.createEl("ul");
-      for (const entry of this.entries) {
-        list.createEl("li", { text: entry });
-      }
+    if (this.targets.length > 1) {
+      new Setting(contentEl)
+        .setName("记录对象")
+        .addDropdown((dropdown) => {
+          for (const target of this.targets) dropdown.addOption(target.id, target.label);
+          dropdown.setValue(this.selectedTargetId).onChange((value) => {
+            if (!this.targets.some((target) => target.id === value)) return;
+            this.selectedTargetId = value;
+            this.renderHistory();
+          });
+        });
     }
-    new Setting(contentEl)
-      .setName("新增进展")
-      .addTextArea((textarea) => {
-        textarea.setPlaceholder("What changed? What was the result or next step?");
-        textarea.inputEl.rows = 5;
-        textarea.onChange((value) => (this.text = value));
+    this.historyEl = contentEl.createDiv({ cls: "worktrace-progress-history" });
+    this.renderHistory();
+    contentEl.createEl("label", {
+      text: "新增进展",
+      cls: "worktrace-progress-input-label",
+      attr: { for: "worktrace-progress-input" },
+    });
+    const textarea = contentEl.createEl("textarea", {
+      cls: "worktrace-progress-input",
+      attr: {
+        id: "worktrace-progress-input",
+        rows: "5",
+        placeholder: "What changed? What was the result or next step?",
+        "aria-label": "新增进展",
+      },
+    });
+    textarea.addEventListener("input", () => (this.text = textarea.value));
+    const actions = contentEl.createDiv({ cls: "worktrace-modal-actions" });
+    actions.createEl("button", { text: "添加进展", cls: "mod-cta" })
+      .addEventListener("click", () => {
+        const text = this.text.trim();
+        if (!text) {
+          new Notice("Progress update cannot be empty.");
+          return;
+        }
+        this.onSubmit(this.selectedTargetId, { text });
+        this.close();
       });
-    new Setting(contentEl).addButton((button) =>
-      button
-        .setButtonText("添加进展")
-        .setCta()
-        .onClick(() => {
-          const text = this.text.trim();
-          if (!text) {
-            this.contentEl.createEl("p", { text: "A progress update is required.", cls: "worktrace-error" });
-            return;
-          }
-          this.onSubmit({ text });
-          this.close();
-        }),
-    );
+  }
+
+  private renderHistory(): void {
+    this.renderedComponents.unload();
+    this.renderedComponents.load();
+    this.historyEl.empty();
+    this.historyEl.createEl("h3", { text: "已有进展" });
+    const target = this.targets.find((item) => item.id === this.selectedTargetId);
+    if (!target || target.entries.length === 0) {
+      this.historyEl.createEl("p", { text: "暂无进展记录。", cls: "worktrace-empty" });
+      return;
+    }
+
+    const list = this.historyEl.createDiv({ cls: "worktrace-progress-history-list markdown-rendered" });
+    for (const entry of target.entries) {
+      const renderedEntry = list.createDiv({ cls: "worktrace-progress-history-entry" });
+      void MarkdownRenderer.render(
+        this.app,
+        entry,
+        renderedEntry,
+        this.sourcePath,
+        this.renderedComponents,
+      ).catch((error: unknown) =>
+        new Notice(`Could not render progress entry: ${error instanceof Error ? error.message : String(error)}`),
+      );
+    }
+  }
+
+  onClose(): void {
+    this.renderedComponents.unload();
+    this.contentEl.empty();
   }
 }
 

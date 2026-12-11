@@ -172,6 +172,58 @@
   gap: 8px;
 }
 
+.worktrace-subtask-modal {
+  width: min(620px, calc(100vw - 48px));
+}
+
+.worktrace-subtask-modal .modal-content {
+  padding: 24px;
+}
+
+.worktrace-subtask-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.worktrace-subtask-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.worktrace-subtask-field label {
+  color: var(--text-muted);
+  font-size: var(--font-smaller);
+  font-weight: var(--font-medium);
+}
+
+.worktrace-subtask-title-input,
+.worktrace-subtask-details-input {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.worktrace-subtask-title-input {
+  min-height: 42px;
+}
+
+.worktrace-subtask-options {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.worktrace-subtask-details-input {
+  min-height: 90px;
+  resize: vertical;
+}
+
+.worktrace-subtask-form .worktrace-modal-actions {
+  margin-top: 0;
+}
+
 .worktrace-subtask-row {
   border-bottom: 1px solid var(--background-modifier-border);
   flex-wrap: wrap;
@@ -192,19 +244,48 @@
   margin: 0 0 8px;
 }
 
+.worktrace-daily-progress {
+  font-size: var(--font-smaller);
+  margin-left: 6px;
+  padding: 2px 6px;
+}
+
+.worktrace-daily-add-subtask {
+  font-size: var(--font-smaller);
+  margin-left: 6px;
+  padding: 2px 6px;
+}
+
+.callout[data-callout="worktrace-task"] > .callout-title > .callout-icon {
+  display: none;
+}
+
 .worktrace-progress-history {
   margin-bottom: 16px;
   max-height: 40vh;
   overflow-y: auto;
 }
 
-.worktrace-progress-log-heading {
-  display: none !important;
+.worktrace-progress-history-entry {
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
 }
 
-.worktrace-progress-history li {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
+.worktrace-progress-history-entry > :first-child {
+  margin-top: 0;
+}
+
+.worktrace-progress-input-label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.worktrace-progress-input {
+  box-sizing: border-box;
+  display: block;
+  min-height: 120px;
+  resize: vertical;
+  width: 100%;
 }
 
 .worktrace-entry-textarea {

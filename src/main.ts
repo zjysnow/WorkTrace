@@ -22,6 +22,7 @@ import {
   getTaskMarkdown,
   isWorkItemStatus,
   listProgressEntries,
+  subtaskProgressEntries,
   taskKindFolderName,
   taskCanCreateReminder,
   taskUrgencyIcon,
@@ -57,7 +58,7 @@ import {
   TaskModal,
   TextEntryModal,
 } from "./task-modal";
-import type { TaskInput } from "./task-modal";
+import type { ProgressTarget, TaskInput } from "./task-modal";
 import { SubtaskEditModal, SubtaskManagerModal } from "./subtask-modal";
 import type { SubtaskInput } from "./subtask-modal";
 import { WorkTraceTaskSuggest } from "./task-suggest";
@@ -70,7 +71,7 @@ import {
   appendUniqueSectionEntry,
   appendSectionEntry,
   appendDailyFollowUp,
-  appendDailyWorkItem,
+  rebuildDailyWorkEntries,
   upgradeDailyWorkTable,
   getManagedEntry,
   ensureActionCodeBlock,
@@ -103,6 +104,7 @@ export default class WorkTracePlugin extends Plugin {
   settings: WorkTraceSettings = DEFAULT_SETTINGS;
   private syncInProgress = false;
   private helperUpdateInProgress = false;
+  private readonly observedDailyPreviews = new WeakSet<HTMLElement>();
   private syncInterval: number | undefined;
 
   async onload(): Promise<void> {
@@ -182,27 +184,75 @@ export default class WorkTracePlugin extends Plugin {
     });
     this.registerMarkdownPostProcessor((element, context) => {
       if (context.frontmatter?.type !== "worktrace-daily") return;
-      const hideEmbeddedProgressHeadings = (): boolean => {
-        let hidden = false;
+      if (this.observedDailyPreviews.has(element)) return;
+      this.observedDailyPreviews.add(element);
+      element.dataset.worktraceDailyPath = context.sourcePath;
+      const hideEmbeddedProgressHeadings = (): void => {
         for (const heading of Array.from(
-          element.querySelectorAll<HTMLElement>(".internal-embed h2"),
+          element.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6"),
         )) {
           if (heading.textContent?.trim() !== "Progress log") continue;
-          heading.addClass("worktrace-progress-log-heading");
-          hidden = true;
+          const textWalker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);
+          let textNode: Node | null;
+          while ((textNode = textWalker.nextNode())) {
+            if (textNode.textContent?.trim() === "Progress log") {
+              textNode.textContent = "";
+            }
+          }
+          heading.querySelector(".heading-collapse-indicator")?.remove();
+          heading.style.display = "contents";
         }
-        return hidden;
+        for (const button of Array.from(
+          element.querySelectorAll<HTMLButtonElement>("button.worktrace-daily-progress"),
+        )) {
+          if (button.dataset.worktraceBound) continue;
+          const taskId = button.dataset.taskId;
+          if (!taskId) continue;
+          button.dataset.worktraceBound = "true";
+          button.addEventListener("click", () => {
+            void this.openProgressForTask(taskId).catch((error: unknown) =>
+              this.reportError("Could not open task progress", error),
+            );
+          });
+        }
+        for (const button of Array.from(
+          element.querySelectorAll<HTMLButtonElement>("button.worktrace-daily-add-subtask"),
+        )) {
+          if (button.dataset.worktraceBound) continue;
+          const taskId = button.dataset.taskId;
+          if (!taskId) continue;
+          button.dataset.worktraceBound = "true";
+          button.addEventListener("click", () => {
+            void this.findTask(taskId)
+              .then((parent) => {
+                if (!parent) throw new Error(`Task not found: ${taskId}`);
+                this.openCreateSubtaskModal(parent, () => {
+                  const path = element.dataset.worktraceDailyPath;
+                  if (path) {
+                    void this.refreshDailyNote(path).catch((error: unknown) =>
+                      this.reportError("Could not refresh today's work log", error),
+                    );
+                  }
+                });
+              })
+              .catch((error: unknown) => this.reportError("Could not create subtask", error));
+          });
+        }
       };
-      if (hideEmbeddedProgressHeadings()) return;
+      hideEmbeddedProgressHeadings();
 
       const observer = new MutationObserver(() => {
-        if (hideEmbeddedProgressHeadings() || !element.isConnected) observer.disconnect();
+        hideEmbeddedProgressHeadings();
       });
       observer.observe(element, { childList: true, subtree: true });
-      const timeout = window.setTimeout(() => observer.disconnect(), 5_000);
+      const cleanupInterval = window.setInterval(() => {
+        if (element.isConnected) return;
+        observer.disconnect();
+        window.clearInterval(cleanupInterval);
+      }, 1_000);
       this.register(() => {
         observer.disconnect();
-        window.clearTimeout(timeout);
+        window.clearInterval(cleanupInterval);
       });
     });
     this.registerMarkdownCodeBlockProcessor("worktrace-weekly-actions", (_source, element, context) => {
@@ -646,9 +696,22 @@ export default class WorkTracePlugin extends Plugin {
     const subtask = parent.subtasks.find((item) => item.id === taskId);
     const file = this.app.vault.getAbstractFileByPath(parent.filePath);
     if (!(file instanceof TFile)) throw new Error(`Task note not found: ${parent.filePath}`);
-    const entries = listProgressEntries(await this.app.vault.read(file));
-    new ProgressModal(this.app, entries, ({ text }) => {
-      const progress = subtask ? `${subtask.title}: ${text}` : text;
+    const allEntries = listProgressEntries(await this.app.vault.read(file));
+    const targets: ProgressTarget[] = [
+      {
+        id: parent.id,
+        label: `整体任务：${parent.title}`,
+        entries: allEntries.filter((entry) => !entry.includes(" — 子任务「")),
+      },
+      ...parent.subtasks.map((item) => ({
+        id: item.id,
+        label: `子任务：${item.title}`,
+        entries: subtaskProgressEntries(allEntries, item.title),
+      })),
+    ];
+    new ProgressModal(this.app, targets, subtask?.id ?? parent.id, file.path, (targetId, { text }) => {
+      const selectedSubtask = parent.subtasks.find((item) => item.id === targetId);
+      const progress = selectedSubtask ? `子任务「${selectedSubtask.title}」：${text}` : text;
       void this.addProgress(file, progress).catch((error: unknown) =>
         this.reportError("Could not add progress", error),
       );
@@ -1717,7 +1780,15 @@ export default class WorkTracePlugin extends Plugin {
         subtasks: [],
       })),
     ]);
-    const workItems = items.filter((item) => taskShouldAppearInDailyWork(item, dateKey));
+    const parents = items.filter((item) => !item.parentTaskId);
+    const activeParentIds = new Set(parents.flatMap((parent) =>
+      taskShouldAppearInDailyWork(parent, dateKey) ||
+      items.some((item) =>
+        item.parentTaskId === parent.id && taskShouldAppearInDailyWork(item, dateKey)
+      )
+        ? [parent.id]
+        : []
+    ));
     const waitingTransitions = items.flatMap((item) =>
       taskWaitingTransitionsOnDate(item, dateKey).map((event) => ({ item, changedAt: event.changedAt }))
     );
@@ -1725,7 +1796,7 @@ export default class WorkTracePlugin extends Plugin {
     await this.app.vault.process(file, (contents) => {
       let updated = normalizeDailySections(contents);
       updated = upgradeDailyWorkTable(updated, items);
-      for (const item of workItems) updated = appendDailyWorkItem(updated, item);
+      updated = rebuildDailyWorkEntries(updated, items, activeParentIds);
       for (const { item, changedAt } of waitingTransitions) {
         updated = appendDailyFollowUp(updated, item, changedAt);
       }
@@ -1778,6 +1849,12 @@ export default class WorkTracePlugin extends Plugin {
     const week = getIsoWeek(date);
     const path = normalizePath(`${this.settings.weeksFolder}/${week.key}/${localDateKey(date)}.md`);
     await this.app.workspace.openLinkText(path, "", true);
+  }
+
+  private async refreshDailyNote(filePath: string): Promise<void> {
+    await this.ensureCalendarNotes(new Date(), true);
+    const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (activeView?.file?.path === filePath) activeView.previewMode.rerender(true);
   }
 
   private async openWeeklyReport(date: Date): Promise<void> {

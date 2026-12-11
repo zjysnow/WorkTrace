@@ -731,10 +731,102 @@ function formatDailyWorkItemEntry(item: WorkItem): string {
   const target = item.parentTaskId
     ? `${item.filePath.replace(/\.md$/, "")}#^${subtaskBlockId(item.id)}`
     : item.filePath.replace(/\.md$/, "");
-  const taskFile = item.filePath.replace(/\.md$/, "");
   const kind = item.taskKind === "temporary" ? "短期任务" : "长期任务";
   const marker = `<!-- worktrace-daily-task:${item.id}:work -->`;
-  return `- [[${target}|${item.title}]]（${kind}） ${marker}\n  ![[${taskFile}#Progress log]]`;
+  const subtasks = item.subtasks.map((subtask) => {
+    const subtaskTarget = `${item.filePath.replace(/\.md$/, "")}#^${subtaskBlockId(subtask.id)}`;
+    const subtaskMarker = `<!-- worktrace-daily-task:${subtask.id}:work -->`;
+    const status = {
+      planned: "待安排",
+      "in-progress": "进行中",
+      waiting: "等待中",
+      completed: "已完成",
+    }[subtask.status];
+    return `> - [[${subtaskTarget}|${subtask.title}]]（${status}） ${subtaskMarker}`;
+  });
+  const addSubtaskButton = `<button class="worktrace-daily-add-subtask" data-task-id="${item.id}">添加子任务</button>`;
+  const subtaskSection = `> #### 子任务 (${subtasks.length}) ${addSubtaskButton}${subtasks.length > 0 ? `\n${subtasks.join("\n")}\n>` : ""}`;
+  const logSection = [
+    `> #### 任务日志 <button class="worktrace-daily-progress" data-task-id="${item.id}">记录进展</button>`,
+    `> ![[${item.filePath.replace(/\.md$/, "")}#Progress log]]`,
+  ].join("\n");
+  const content = [subtaskSection, logSection].filter(Boolean).join("\n");
+  return `> [!worktrace-task]- [[${target}|${item.title}]]（${kind}） ${marker}\n${content}`;
+}
+
+export function rebuildDailyWorkEntries(
+  markdown: string,
+  items: WorkItem[],
+  activeParentIds: Set<string>,
+): string {
+  const itemById = new Map(items.map((item) => [item.id, item]));
+  const parentById = new Map(items.filter((item) => !item.parentTaskId).map((item) => [item.id, item]));
+  const lines = markdown.split(/\r?\n/);
+  const sectionStart = lines.findIndex((line) => line.trim() === "## 工作记录");
+  if (sectionStart < 0) return markdown;
+
+  const preserved: string[] = [];
+  const retainedParentIds = new Set(activeParentIds);
+  for (let index = sectionStart + 1; index < lines.length;) {
+    const line = lines[index];
+    if (/^##\s+/.test(line)) {
+      preserved.push(...lines.slice(index));
+      break;
+    }
+
+    const markerId =
+      line.match(/<!-- worktrace-daily-task:([a-f0-9-]+):work -->/i)?.[1] ??
+      line.match(/<!-- worktrace-task:([a-f0-9-]+):focus -->/i)?.[1] ??
+      line.match(/<!-- worktrace-task:([a-f0-9-]+) -->/i)?.[1] ??
+      line.match(/<!-- worktrace-temp-task:([a-f0-9-]+) -->/i)?.[1];
+    const item = markerId ? itemById.get(markerId) : undefined;
+    if (!item || !markerId) {
+      preserved.push(line);
+      index += 1;
+      continue;
+    }
+
+    const parentId = item.parentTaskId ?? item.id;
+    retainedParentIds.add(parentId);
+    if (!item.parentTaskId && /^>\s*\[!(?:worktrace-task|info)\]-\s/.test(line)) {
+      index += 1;
+      while (
+        index < lines.length &&
+        !/^##\s+/.test(lines[index]) &&
+        !/^>\s*\[!(?:worktrace-task|info)\]-\s/.test(lines[index])
+      ) {
+        index += 1;
+      }
+      continue;
+    }
+    if (/^###\s+/.test(line)) {
+      index += 1;
+      while (index < lines.length && !/^#{1,3}\s+/.test(lines[index])) index += 1;
+      continue;
+    }
+    if (/^\s*[-*]\s+/.test(line)) {
+      index += 1;
+      while (
+        index < lines.length &&
+        (!lines[index].trim() || /^ {2,}\S/.test(lines[index]))
+      ) {
+        index += 1;
+      }
+      continue;
+    }
+    preserved.push(line);
+    index += 1;
+  }
+
+  let rebuilt = [
+    ...lines.slice(0, sectionStart + 1),
+    ...preserved,
+  ].join("\n");
+  for (const parentId of retainedParentIds) {
+    const parent = parentById.get(parentId);
+    if (parent) rebuilt = appendDailyWorkItem(rebuilt, parent);
+  }
+  return rebuilt;
 }
 
 export function appendDailyFollowUp(markdown: string, item: WorkItem, changedAt: string): string {
@@ -878,13 +970,23 @@ export function extractSectionEntries(markdown: string, heading: string): string
   if (!headingMatch || headingMatch.index === undefined) return [];
   const contentStart = headingMatch.index + headingMatch[0].length;
   const remainder = markdown.slice(contentStart);
-  const nextHeading = /^#{1,6}\s+/m.exec(remainder);
+  const nextHeading = /^##\s+/m.exec(remainder);
   const section = nextHeading ? remainder.slice(0, nextHeading.index) : remainder;
   return section.split(/\r?\n/).flatMap((line) => {
     const trimmed = line.trim();
-    if (/^[-*]\s+\S/.test(trimmed)) {
+    if (/^>\s*\[!worktrace-task\]-\s+\S/.test(trimmed) && /<!-- worktrace-daily-task:[a-f0-9-]+:work -->/i.test(trimmed)) {
       return [trimmed
+        .replace(/^>\s*\[!worktrace-task\]-\s+/, "")
+        .replace(/<button\b[^>]*>.*?<\/button>/gi, "")
+        .replace(/<!--.*?-->/g, "")
+        .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
+        .trim()];
+    }
+    if (/^(?:>\s*)?[-*]\s+\S/.test(trimmed)) {
+      return [trimmed
+        .replace(/^>\s*/, "")
         .replace(/^[-*]\s+/, "")
+        .replace(/<button\b[^>]*>.*?<\/button>/gi, "")
         .replace(/<!--.*?-->/g, "")
         .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
         .trim()];

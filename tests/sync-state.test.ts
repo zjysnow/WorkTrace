@@ -5,6 +5,7 @@ import {
   decideCompletionSync,
   getTaskMarkdown,
   listProgressEntries,
+  subtaskProgressEntries,
   taskKindLabel,
   taskKindFolderName,
   taskCanCreateReminder,
@@ -54,6 +55,7 @@ import {
   temporaryTaskSection,
   taskShouldAppearInDailyWork,
   taskWaitingTransitionsOnDate,
+  rebuildDailyWorkEntries,
   upgradeDailyWorkTable,
   shouldSendDailyLogReminder,
   shouldCreateCalendarNotes,
@@ -232,9 +234,11 @@ describe("progress log", () => {
       const once = appendDailyWorkItem(initial, item);
       const twice = appendDailyWorkItem(once, item);
       assert.equal((twice.match(/worktrace-daily-task:12345678-90ab-cdef-1234-567890abcdef:work/g) ?? []).length, 1);
-      assert.match(twice, /- \[\[Tasks\/临时任务\/Prepare-release-12345678\|Prepare release\]\]（短期任务）/);
+      assert.match(twice, /> \[!worktrace-task\]- \[\[Tasks\/临时任务\/Prepare-release-12345678\|Prepare release\]\]（短期任务）/);
+      assert.match(twice, /> #### 任务日志/);
       assert.match(twice, /!?\[\[Tasks\/临时任务\/Prepare-release-12345678#Progress log\]\]/);
-      assert.doesNotMatch(twice, /\| ID \||worktrace-daily-task-progress/);
+      assert.match(twice, /> #### 任务日志 <button class="worktrace-daily-progress" data-task-id="12345678-90ab-cdef-1234-567890abcdef">记录进展<\/button>\n> !\[\[Tasks\/临时任务\/Prepare-release-12345678#Progress log\]\]/);
+      assert.doesNotMatch(twice, /\| ID \|/);
       assert.deepEqual(extractSectionEntries(twice, "## 工作记录"), [
         "Prepare release（短期任务）",
       ]);
@@ -251,11 +255,84 @@ describe("progress log", () => {
         "## 待跟进",
       ].join("\n");
       const upgraded = upgradeDailyWorkTable(oldTable, [item]);
-      assert.doesNotMatch(upgraded, /\| ID \||<button>/);
+      assert.doesNotMatch(upgraded, /\| ID \|/);
+      assert.match(upgraded, /<button[^>]+>记录进展<\/button>/);
       assert.equal((upgraded.match(/worktrace-daily-task:12345678-90ab-cdef-1234-567890abcdef:work/g) ?? []).length, 1);
       assert.doesNotMatch(upgraded, /worktrace-task:.*:focus|Legacy progress/);
-      assert.match(upgraded, /- \[\[Tasks\/临时任务\/Prepare-release-12345678\|Prepare release\]\]/);
+      assert.match(upgraded, /> \[!worktrace-task\]- \[\[Tasks\/临时任务\/Prepare-release-12345678\|Prepare release\]\]/);
       assert.match(upgraded, /#Progress log/);
+    });
+
+    it("shows each task's controls and folds subtasks and the log under the parent", () => {
+      const parent: WorkItem = {
+        id: "11111111-2222-4333-8444-555555555555",
+        taskKind: "long-term",
+        subtasks: [{
+          id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+          title: "Child task",
+          urgency: "medium",
+          status: "in-progress",
+          completed: false,
+          details: "",
+          statusHistory: [
+            { status: "planned", changedAt: "2026-12-10T01:00:00.000Z" },
+            { status: "in-progress", changedAt: "2026-12-11T01:00:00.000Z" },
+          ],
+        }],
+        title: "Main task",
+        project: "",
+        dueDate: "",
+        urgency: "medium",
+        completed: false,
+        status: "in-progress",
+        statusHistory: [{ status: "in-progress", changedAt: "2026-12-10T01:00:00.000Z" }],
+        reminderList: "",
+        reminderCalendarIdentifier: "",
+        linkedToReminder: false,
+        filePath: "Tasks/长期任务/Main-task-parent-12.md",
+      };
+      const subtask: WorkItem = {
+        ...parent,
+        id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        parentTaskId: parent.id,
+        title: "Child task",
+        subtasks: [],
+        statusHistory: [
+          { status: "planned", changedAt: "2026-12-10T01:00:00.000Z" },
+          { status: "in-progress", changedAt: "2026-12-11T01:00:00.000Z" },
+        ],
+      };
+      const initial = buildDailyNote(new Date("2026-12-11T12:00:00"));
+      const withParent = appendDailyWorkItem(initial, parent);
+      assert.match(withParent, /> \[!worktrace-task\]- \[\[Tasks\/长期任务\/Main-task-parent-12\|Main task\]\].*worktrace-daily-task:11111111-2222-4333-8444-555555555555:work/);
+      assert.match(withParent, /#### 子任务 \(1\) <button class="worktrace-daily-add-subtask" data-task-id="11111111-2222-4333-8444-555555555555">添加子任务<\/button>/);
+      assert.match(withParent, /> #### 子任务 \(1\)[\s\S]*> - \[\[Tasks\/长期任务\/Main-task-parent-12#\^worktrace-subtask-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\|Child task\]\]（进行中） <!-- worktrace-daily-task:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee:work -->/);
+      assert.match(withParent, /> #### 子任务 \(1\)[\s\S]*\n>\n> #### 任务日志/);
+      assert.equal((withParent.match(/!?\[\[Tasks\/长期任务\/Main-task-parent-12#Progress log\]\]/g) ?? []).length, 1);
+      assert.match(withParent, /> #### 任务日志 <button class="worktrace-daily-progress" data-task-id="11111111-2222-4333-8444-555555555555">记录进展<\/button>\n> !\[\[Tasks\/长期任务\/Main-task-parent-12#Progress log\]\]/);
+      assert.deepEqual(extractSectionEntries(withParent, "## 工作记录"), [
+        "Main task（长期任务）",
+        "Child task（进行中）",
+      ]);
+
+      const previousFlatRows = [
+        "## 工作记录",
+        "",
+        `> [!info]- [[Tasks/长期任务/Main-task-parent-12|Main task]]（长期任务） <!-- worktrace-daily-task:${parent.id}:work -->`,
+        "> > [!abstract]- 子任务 (1)",
+        `> > - [[Tasks/长期任务/Main-task-parent-12#^worktrace-subtask-${subtask.id}|Child task]]（进行中） <!-- worktrace-daily-task:${subtask.id}:work -->`,
+        ">",
+        "> > [!abstract]- 任务日志",
+        "> > ![[Tasks/长期任务/Main-task-parent-12#Progress log]]",
+        "",
+        "## 待跟进",
+      ].join("\n");
+      const migrated = rebuildDailyWorkEntries(previousFlatRows, [parent, subtask], new Set());
+      assert.doesNotMatch(migrated, /\[!info\]/);
+      assert.equal((migrated.match(/!?\[\[Tasks\/长期任务\/Main-task-parent-12#Progress log\]\]/g) ?? []).length, 1);
+      assert.match(migrated, /> \[!worktrace-task\]- \[\[Tasks\/长期任务\/Main-task-parent-12\|Main task\]\]/);
+      assert.match(migrated, /\n>\n> #### 任务日志/);
+      assert.ok(migrated.includes(`[[Tasks/长期任务/Main-task-parent-12#^worktrace-subtask-${subtask.id}|Child task]]`));
     });
 
     it("records each waiting transition once in the follow-up section", () => {
@@ -494,7 +571,7 @@ describe("progress log", () => {
         "## Progress log",
         "",
         "- Created",
-        "- 2026-12-11 09:30 — Started",
+        "- 2026-12-11 09:30 — Started <!-- worktrace-daily-entry:abc123 -->",
         "  First detail",
         "  Second detail",
         "  - Nested detail",
@@ -506,6 +583,21 @@ describe("progress log", () => {
         "Created",
         "2026-12-11 09:30 — Started\nFirst detail\nSecond detail\n- Nested detail",
       ]);
+    });
+
+    it("filters a subtask progress history to entries tagged with that subtask", () => {
+      assert.deepEqual(
+        subtaskProgressEntries([
+          "2026-12-11 10:00 — Parent-only update",
+          "2026-12-11 10:05 — 子任务「MEC兼容」：Subtask update",
+          "2026-12-11 10:10 — 其他子任务：Another update",
+          "2026-12-11 10:15 — MEC兼容: Legacy update",
+        ], "MEC兼容"),
+        [
+          "2026-12-11 10:05 — 子任务「MEC兼容」：Subtask update",
+          "2026-12-11 10:15 — MEC兼容: Legacy update",
+        ],
+      );
     });
 
     it("normalizes free paragraphs into progress entries when appending", () => {

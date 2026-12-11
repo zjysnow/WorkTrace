@@ -1,4 +1,4 @@
-import { App, Modal, Notice, Setting } from "obsidian";
+import { App, Modal, Notice } from "obsidian";
 import {
   isTaskUrgency,
   isWorkItemStatus,
@@ -43,70 +43,98 @@ export class SubtaskEditModal extends Modal {
 
   onOpen(): void {
     const { contentEl } = this;
+    this.modalEl.addClass("worktrace-subtask-modal");
     contentEl.createEl("h2", { text: this.initial ? "Edit subtask" : "New subtask" });
 
-    new Setting(contentEl)
-      .setName("Title")
-      .addText((text) => {
-        text.setPlaceholder("Subtask title").setValue(this.title);
-        text.inputEl.focus();
-        text.onChange((value) => (this.title = value));
-      });
+    const form = contentEl.createDiv({ cls: "worktrace-subtask-form" });
+    const titleField = form.createDiv({ cls: "worktrace-subtask-field" });
+    titleField.createEl("label", { text: "Title", attr: { for: "worktrace-subtask-title" } });
+    const titleInput = titleField.createEl("input", {
+      type: "text",
+      cls: "worktrace-subtask-title-input",
+      attr: { id: "worktrace-subtask-title", placeholder: "Subtask title" },
+    });
+    titleInput.value = this.title;
+    titleInput.addEventListener("input", () => (this.title = titleInput.value));
+    titleInput.focus();
 
-    new Setting(contentEl)
-      .setName("Status")
-      .addDropdown((dropdown) => {
-        dropdown
-          .addOption("planned", "Planned")
-          .addOption("in-progress", "In progress")
-          .addOption("waiting", "Waiting")
-          .addOption("completed", "Completed")
-          .setValue(this.status)
-          .onChange((value) => {
-            if (isWorkItemStatus(value)) this.status = value;
-          });
-      });
+    const options = form.createDiv({ cls: "worktrace-subtask-options" });
+    const statusField = options.createDiv({ cls: "worktrace-subtask-field" });
+    statusField.createEl("label", { text: "Status", attr: { for: "worktrace-subtask-status" } });
+    const statusSelect = statusField.createEl("select", {
+      cls: "dropdown",
+      attr: { id: "worktrace-subtask-status" },
+    });
+    for (const [value, label] of [
+      ["planned", "Planned"],
+      ["in-progress", "In progress"],
+      ["waiting", "Waiting"],
+      ["completed", "Completed"],
+    ]) {
+      const option = statusSelect.createEl("option", { text: label });
+      option.value = value;
+    }
+    statusSelect.value = this.status;
+    statusSelect.addEventListener("change", () => {
+      if (isWorkItemStatus(statusSelect.value)) this.status = statusSelect.value;
+    });
 
-    new Setting(contentEl)
-      .setName("Urgency")
-      .addDropdown((dropdown) => {
-        dropdown
-          .addOption("high", "高")
-          .addOption("medium", "中")
-          .addOption("low", "低")
-          .setValue(this.urgency)
-          .onChange((value) => {
-            if (isTaskUrgency(value)) this.urgency = value;
-          });
-      });
+    const urgencyField = options.createDiv({ cls: "worktrace-subtask-field" });
+    urgencyField.createEl("label", { text: "紧急度", attr: { for: "worktrace-subtask-urgency" } });
+    const urgencySelect = urgencyField.createEl("select", {
+      cls: "dropdown",
+      attr: { id: "worktrace-subtask-urgency" },
+    });
+    for (const [value, label] of [
+      ["high", "高"],
+      ["medium", "中"],
+      ["low", "低"],
+    ]) {
+      const option = urgencySelect.createEl("option", { text: label });
+      option.value = value;
+    }
+    urgencySelect.value = this.urgency;
+    urgencySelect.addEventListener("change", () => {
+      if (isTaskUrgency(urgencySelect.value)) this.urgency = urgencySelect.value;
+    });
 
-    new Setting(contentEl)
-      .setName("Progress / details")
-      .addTextArea((textarea) => {
-        textarea.setPlaceholder("Add context or progress details");
-        textarea.inputEl.rows = 5;
-        textarea.setValue(this.details).onChange((value) => (this.details = value));
+    if (this.initial) {
+      const detailsField = form.createDiv({ cls: "worktrace-subtask-field" });
+      detailsField.createEl("label", { text: "Progress / details", attr: { for: "worktrace-subtask-details" } });
+      const detailsInput = detailsField.createEl("textarea", {
+        cls: "worktrace-subtask-details-input",
+        attr: {
+          id: "worktrace-subtask-details",
+          rows: "3",
+          placeholder: "Optional context or details",
+        },
       });
+      detailsInput.value = this.details;
+      detailsInput.addEventListener("input", () => (this.details = detailsInput.value));
+    }
 
-    new Setting(contentEl).addButton((button) =>
-      button
-        .setButtonText(this.initial ? "Save subtask" : "Create subtask")
-        .setCta()
-        .onClick(() => {
-          const title = this.title.trim();
-          if (!title) {
-            contentEl.createEl("p", { text: "A title is required.", cls: "worktrace-error" });
-            return;
-          }
-          this.onSubmit({
-            title,
-            status: this.status,
-            urgency: this.urgency,
-            details: this.details.trim(),
-          });
-          this.close();
-        }),
-    );
+    const errorEl = form.createDiv({ cls: "worktrace-error" });
+    errorEl.hide();
+    const actions = form.createDiv({ cls: "worktrace-modal-actions" });
+    actions.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
+    actions.createEl("button", {
+      text: this.initial ? "Save subtask" : "Create subtask",
+      cls: "mod-cta",
+    }).addEventListener("click", () => {
+      const title = this.title.trim();
+      if (!title) {
+        errorEl.setText("A title is required.");
+        errorEl.show();
+        return;
+      }
+      this.onSubmit({
+        title,
+        status: this.status,
+        urgency: this.urgency,
+        details: this.initial ? this.details.trim() : "",
+      });
+      this.close();
+    });
   }
 }
 

@@ -217,17 +217,37 @@ export function listProgressEntries(markdown: string): string[] {
   const section = normalizeProgressLogEntries(nextHeading ? remainder.slice(0, nextHeading.index) : remainder);
   const entries: string[] = [];
   let current: string[] | undefined;
+  const appendCurrent = (): void => {
+    if (!current) return;
+    const entry = current.join("\n")
+      .replace(/<!--\s*worktrace-daily-entry:[\s\S]*?-->/g, "")
+      .replace(/[ \t]+$/gm, "")
+      .trim();
+    if (entry) entries.push(entry);
+    current = undefined;
+  };
   for (const line of section.split(/\r?\n/)) {
     const entry = line.match(/^-\s+(.*)$/);
     if (entry) {
-      if (current) entries.push(current.join("\n"));
+      appendCurrent();
       current = [entry[1]];
     } else if (current && /^ {2,}\S/.test(line)) {
       current.push(line.replace(/^ {2}/, ""));
     }
   }
-  if (current) entries.push(current.join("\n"));
+  appendCurrent();
   return entries;
+}
+
+export function subtaskProgressEntries(entries: string[], subtaskTitle: string): string[] {
+  const sourcePrefix = `子任务「${subtaskTitle}」：`;
+  const legacyPrefix = `${subtaskTitle}: `;
+  return entries.filter((entry) => {
+    const delimiter = entry.indexOf(" — ");
+    if (delimiter < 0) return false;
+    const update = entry.slice(delimiter + 3);
+    return update.startsWith(sourcePrefix) || update.startsWith(legacyPrefix);
+  });
 }
 
 function normalizeProgressLogEntries(section: string): string {
