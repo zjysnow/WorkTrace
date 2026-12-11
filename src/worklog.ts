@@ -527,7 +527,7 @@ export function buildDailyNote(date: Date): string {
   const dateKey = localDateKey(date);
   const week = getIsoWeek(date);
   const weekday = new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(date);
-  return `---\ntype: worktrace-daily\ndate: ${dateKey}\nweek: ${week.key}\n---\n\n# ${dateKey} ${weekday}\n\n\`\`\`worktrace-daily-actions\n\`\`\`\n\n## 工作记录\n\n| ID | 任务名称 | 类型 | 记录进展 |\n| --- | --- | --- | --- |\n\n## 待跟进\n\n`;
+  return `---\ntype: worktrace-daily\ndate: ${dateKey}\nweek: ${week.key}\n---\n\n# ${dateKey} ${weekday}\n\n\`\`\`worktrace-daily-actions\n\`\`\`\n\n## 工作记录\n\n## 待跟进\n\n`;
 }
 
 export function buildWeeklyReport(week: IsoWeek, previousWeekSummary: string): string {
@@ -616,9 +616,7 @@ export function normalizeDailySections(markdown: string): string {
   const normalized = otherSections.map((section) => {
     if (section === "## 工作记录") {
       const content = workContent.join("\n\n");
-      const table = "| ID | 任务名称 | 类型 | 记录进展 |\n| --- | --- | --- | --- |";
-      const hasTable = /^\|\s*ID\s*\|/m.test(content);
-      return `## 工作记录\n\n${hasTable ? content : `${table}${content ? `\n\n${content}` : ""}`}`;
+      return `## 工作记录${content ? `\n\n${content}` : ""}`;
     }
     if (section === "## 待跟进") {
       const content = followUpContent.join("\n\n");
@@ -659,25 +657,84 @@ export function appendDailyWorkItem(markdown: string, item: WorkItem): string {
   const marker = `<!-- worktrace-daily-task:${item.id}:work -->`;
   if (markdown.includes(marker)) return markdown;
   const normalized = normalizeDailySections(markdown);
-  const lines = normalized.split(/\r?\n/);
-  const headingIndex = lines.findIndex((line) => line.trim() === "## 工作记录");
-  if (headingIndex < 0) return normalized;
-  const tableIndex = lines.findIndex((line, index) =>
-    index > headingIndex && /^\|\s*ID\s*\|/.test(line),
-  );
-  if (tableIndex < 0) return normalized;
-  let insertAt = tableIndex + 2;
-  while (insertAt < lines.length && /^\|/.test(lines[insertAt].trim())) insertAt += 1;
-  const id = item.id.slice(0, 8);
-  const title = item.title
-    .replace(/&/g, "&amp;")
-    .replace(/\|/g, "&#124;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-  const kind = item.taskKind === "temporary" ? "短期" : "长期";
-  const row = `| ${id} | ${title} | ${kind} | <button class="worktrace-daily-task-progress" data-task-id="${item.id}">记录进展</button> ${marker} |`;
-  lines.splice(insertAt, 0, row);
-  return lines.join("\n");
+  return appendSectionEntry(normalized, "## 工作记录", formatDailyWorkItemEntry(item));
+}
+
+export function upgradeDailyWorkTable(markdown: string, items: WorkItem[]): string {
+  const itemById = new Map(items.map((item) => [item.id, item]));
+  const lines = markdown.split(/\r?\n/);
+  const upgraded: string[] = [];
+  let inWorkSection = false;
+  let inWorkTable = false;
+  let skipLegacyContinuation = false;
+  let changed = false;
+  for (const line of lines) {
+    const heading = line.match(/^##\s+(.+?)\s*$/);
+    if (heading) {
+      inWorkSection = heading[1] === "工作记录";
+      inWorkTable = false;
+      skipLegacyContinuation = false;
+    }
+    if (inWorkSection && /^\|\s*ID\s*\|\s*任务名称\s*\|\s*类型\s*\|\s*记录进展\s*\|$/.test(line.trim())) {
+      inWorkTable = true;
+      changed = true;
+      continue;
+    }
+    if (inWorkSection && skipLegacyContinuation) {
+      if (!line.trim() || /^ {2,}\S/.test(line)) {
+        changed = true;
+        continue;
+      }
+      skipLegacyContinuation = false;
+    }
+    if (inWorkTable && /^\|\s*:?-{2,}/.test(line.trim())) continue;
+    if (inWorkTable && line.trim().startsWith("|")) {
+      const taskId = line.match(/<!-- worktrace-daily-task:([a-f0-9-]+):work -->/i)?.[1];
+      const item = taskId ? itemById.get(taskId) : undefined;
+      if (item) {
+        upgraded.push(formatDailyWorkItemEntry(item));
+      } else {
+        const cells = splitMarkdownTableRow(line).map((cell) => cell.trim());
+        const title = (cells[1] ?? cells[0] ?? "")
+          .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
+          .replace(/<!--.*?-->/g, "")
+          .replace(/<[^>]*>/g, "")
+          .trim();
+        if (title) upgraded.push(`- ${title}`);
+      }
+      changed = true;
+      continue;
+    }
+    const legacyTaskId =
+      line.match(/<!-- worktrace-task:([a-f0-9-]+):focus -->/i)?.[1] ??
+      line.match(/<!-- worktrace-temp-task:([a-f0-9-]+) -->/i)?.[1];
+    if (inWorkSection && legacyTaskId) {
+      const item = itemById.get(legacyTaskId);
+      if (item) {
+        const marker = `<!-- worktrace-daily-task:${item.id}:work -->`;
+        if (!upgraded.some((existing) => existing.includes(marker))) {
+          upgraded.push(formatDailyWorkItemEntry(item));
+        }
+        skipLegacyContinuation = true;
+        changed = true;
+        continue;
+      }
+    }
+    if (inWorkTable && !line.trim()) continue;
+    inWorkTable = false;
+    upgraded.push(line);
+  }
+  return changed ? upgraded.join("\n").replace(/\n{3,}/g, "\n\n") : markdown;
+}
+
+function formatDailyWorkItemEntry(item: WorkItem): string {
+  const target = item.parentTaskId
+    ? `${item.filePath.replace(/\.md$/, "")}#^${subtaskBlockId(item.id)}`
+    : item.filePath.replace(/\.md$/, "");
+  const taskFile = item.filePath.replace(/\.md$/, "");
+  const kind = item.taskKind === "temporary" ? "短期任务" : "长期任务";
+  const marker = `<!-- worktrace-daily-task:${item.id}:work -->`;
+  return `- [[${target}|${item.title}]]（${kind}） ${marker}\n  ![[${taskFile}#Progress log]]`;
 }
 
 export function appendDailyFollowUp(markdown: string, item: WorkItem, changedAt: string): string {
@@ -825,7 +882,13 @@ export function extractSectionEntries(markdown: string, heading: string): string
   const section = nextHeading ? remainder.slice(0, nextHeading.index) : remainder;
   return section.split(/\r?\n/).flatMap((line) => {
     const trimmed = line.trim();
-    if (/^[-*]\s+\S/.test(trimmed)) return [trimmed.replace(/^[-*]\s+/, "")];
+    if (/^[-*]\s+\S/.test(trimmed)) {
+      return [trimmed
+        .replace(/^[-*]\s+/, "")
+        .replace(/<!--.*?-->/g, "")
+        .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
+        .trim()];
+    }
     if (!trimmed.startsWith("|") || /^\|\s*:?-{2,}/.test(trimmed)) return [];
     const cells = splitMarkdownTableRow(trimmed)
       .map((cell) => cell.trim());

@@ -54,6 +54,7 @@ import {
   temporaryTaskSection,
   taskShouldAppearInDailyWork,
   taskWaitingTransitionsOnDate,
+  upgradeDailyWorkTable,
   shouldSendDailyLogReminder,
   shouldCreateCalendarNotes,
   subtaskBlockId,
@@ -111,9 +112,8 @@ describe("progress log", () => {
       assert.match(daily, /type: worktrace-daily/);
       assert.match(daily, /```worktrace-daily-actions/);
       assert.match(daily, /## 工作记录/);
-      assert.match(daily, /\| ID \| 任务名称 \| 类型 \| 记录进展 \|/);
       assert.match(daily, /## 待跟进/);
-      assert.doesNotMatch(daily, /## 今日重点|## 临时工作与协作/);
+      assert.doesNotMatch(daily, /## 今日重点|## 临时工作与协作|\| ID \|/);
 
       const week = getIsoWeek(new Date("2026-12-07T12:00:00"));
       const report = buildWeeklyReport(week, "- Finished the launch checklist");
@@ -211,7 +211,7 @@ describe("progress log", () => {
       assert.equal(extractSectionEntries(twice, "## 待跟进").length, 1);
     });
 
-    it("lists an in-progress task in the work table only once with a progress action", () => {
+    it("lists an in-progress task with a link and embedded progress log", () => {
       const item: WorkItem = {
         id: "12345678-90ab-cdef-1234-567890abcdef",
         taskKind: "temporary",
@@ -232,14 +232,30 @@ describe("progress log", () => {
       const once = appendDailyWorkItem(initial, item);
       const twice = appendDailyWorkItem(once, item);
       assert.equal((twice.match(/worktrace-daily-task:12345678-90ab-cdef-1234-567890abcdef:work/g) ?? []).length, 1);
-      assert.match(twice, /\| 12345678 \| Prepare release \| 短期 \|/);
-      assert.match(twice, /\| 短期 \| <button[^>]+>记录进展<\/button>/);
-      assert.doesNotMatch(twice, /\[\[Tasks\//);
+      assert.match(twice, /- \[\[Tasks\/临时任务\/Prepare-release-12345678\|Prepare release\]\]（短期任务）/);
+      assert.match(twice, /!?\[\[Tasks\/临时任务\/Prepare-release-12345678#Progress log\]\]/);
+      assert.doesNotMatch(twice, /\| ID \||worktrace-daily-task-progress/);
       assert.deepEqual(extractSectionEntries(twice, "## 工作记录"), [
-        "12345678 — Prepare release — 短期",
+        "Prepare release（短期任务）",
       ]);
-      const withPipe = appendDailyWorkItem(initial, { ...item, title: "Prepare | release" });
-      assert.match(withPipe, /\| Prepare &#124; release \| 短期 \|/);
+
+      const oldTable = [
+        "## 工作记录",
+        "",
+        "| ID | 任务名称 | 类型 | 记录进展 |",
+        "| --- | --- | --- | --- |",
+        `| [[Tasks/临时任务/Prepare-release-12345678|12345678]] | [[Tasks/临时任务/Prepare-release-12345678|Prepare release]] | 短期 | <button>记录进展</button> <!-- worktrace-daily-task:${item.id}:work --> |`,
+        `- [[Tasks/临时任务/Prepare-release-12345678|Prepare release]] <!-- worktrace-task:${item.id}:focus -->`,
+        "  Legacy progress already exists in the task log.",
+        "",
+        "## 待跟进",
+      ].join("\n");
+      const upgraded = upgradeDailyWorkTable(oldTable, [item]);
+      assert.doesNotMatch(upgraded, /\| ID \||<button>/);
+      assert.equal((upgraded.match(/worktrace-daily-task:12345678-90ab-cdef-1234-567890abcdef:work/g) ?? []).length, 1);
+      assert.doesNotMatch(upgraded, /worktrace-task:.*:focus|Legacy progress/);
+      assert.match(upgraded, /- \[\[Tasks\/临时任务\/Prepare-release-12345678\|Prepare release\]\]/);
+      assert.match(upgraded, /#Progress log/);
     });
 
     it("records each waiting transition once in the follow-up section", () => {
@@ -489,6 +505,31 @@ describe("progress log", () => {
       assert.deepEqual(listProgressEntries(task), [
         "Created",
         "2026-12-11 09:30 — Started\nFirst detail\nSecond detail\n- Nested detail",
+      ]);
+    });
+
+    it("normalizes free paragraphs into progress entries when appending", () => {
+      const task = [
+        "# Task",
+        "",
+        "## Progress log",
+        "",
+        "Legacy paragraph",
+        "continued on another line",
+        "",
+        "Another paragraph",
+        "",
+        "## Outcome",
+        "Final result",
+      ].join("\n");
+      const updated = appendProgressEntry(task, "2026-12-11 10:00 — New update");
+      assert.match(updated, /- 2026-12-11 10:00 — New update/);
+      assert.match(updated, /- Legacy paragraph\n  continued on another line/);
+      assert.match(updated, /- Another paragraph\n\n## Outcome/);
+      assert.deepEqual(listProgressEntries(updated), [
+        "2026-12-11 10:00 — New update",
+        "Legacy paragraph\ncontinued on another line",
+        "Another paragraph",
       ]);
     });
 
@@ -905,7 +946,7 @@ describe("progress log", () => {
   it("keeps multi-line updates inside one list item", () => {
     assert.equal(
       appendProgressEntry("# Task\n\n## Progress log\n\n## Outcome\n", "Today — Line one\nLine two"),
-      "# Task\n\n## Progress log\n\n- Today — Line one\n  Line two\n## Outcome\n",
+      "# Task\n\n## Progress log\n\n- Today — Line one\n  Line two\n\n## Outcome\n",
     );
   });
 });

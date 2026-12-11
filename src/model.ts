@@ -199,7 +199,13 @@ export function appendProgressEntry(markdown: string, entry: string): string {
   }
 
   const insertAt = headingIndex + heading.length;
-  return `${markdown.slice(0, insertAt)}\n\n${listItem}\n${markdown.slice(insertAt).replace(/^\s*/, "")}`;
+  const remainder = markdown.slice(insertAt);
+  const nextHeading = /^#{1,6}\s+/m.exec(remainder);
+  const existingSection = nextHeading ? remainder.slice(0, nextHeading.index) : remainder;
+  const followingSection = nextHeading ? remainder.slice(nextHeading.index) : "";
+  const normalizedEntries = normalizeProgressLogEntries(existingSection);
+  const entries = [listItem, normalizedEntries].filter(Boolean).join("\n");
+  return `${markdown.slice(0, insertAt)}\n\n${entries}${followingSection ? `\n\n${followingSection.replace(/^\s*/, "")}` : "\n"}`;
 }
 
 export function listProgressEntries(markdown: string): string[] {
@@ -208,7 +214,7 @@ export function listProgressEntries(markdown: string): string[] {
   const start = heading.index + heading[0].length;
   const remainder = markdown.slice(start);
   const nextHeading = /^#{1,6}\s+/m.exec(remainder);
-  const section = nextHeading ? remainder.slice(0, nextHeading.index) : remainder;
+  const section = normalizeProgressLogEntries(nextHeading ? remainder.slice(0, nextHeading.index) : remainder);
   const entries: string[] = [];
   let current: string[] | undefined;
   for (const line of section.split(/\r?\n/)) {
@@ -222,6 +228,39 @@ export function listProgressEntries(markdown: string): string[] {
   }
   if (current) entries.push(current.join("\n"));
   return entries;
+}
+
+function normalizeProgressLogEntries(section: string): string {
+  const normalized: string[] = [];
+  let paragraph: string[] = [];
+  let hasEntry = false;
+  const flushParagraph = (): void => {
+    if (paragraph.length === 0) return;
+    normalized.push(`- ${paragraph[0]}`);
+    normalized.push(...paragraph.slice(1).map((line) => `  ${line}`));
+    paragraph = [];
+    hasEntry = true;
+  };
+
+  for (const rawLine of section.split(/\r?\n/)) {
+    const line = rawLine.trimEnd();
+    const listItem = line.match(/^[-*+]\s+(.*)$/);
+    if (listItem) {
+      flushParagraph();
+      normalized.push(`- ${listItem[1]}`);
+      hasEntry = true;
+    } else if (!line.trim()) {
+      flushParagraph();
+    } else if (hasEntry && /^ {2,}\S/.test(line)) {
+      flushParagraph();
+      normalized.push(`  ${line.replace(/^ {2}/, "")}`);
+    } else {
+      paragraph.push(line.trim());
+      hasEntry = false;
+    }
+  }
+  flushParagraph();
+  return normalized.join("\n").trim();
 }
 
 export function formatLocalDate(date = new Date()): string {

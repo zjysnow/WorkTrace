@@ -71,6 +71,7 @@ import {
   appendSectionEntry,
   appendDailyFollowUp,
   appendDailyWorkItem,
+  upgradeDailyWorkTable,
   getManagedEntry,
   ensureActionCodeBlock,
   ensureTemporaryTaskIndicators,
@@ -178,11 +179,6 @@ export default class WorkTracePlugin extends Plugin {
     });
     this.registerMarkdownCodeBlockProcessor("worktrace-daily-actions", (_source, element, context) => {
       this.renderDailyActions(element, context.sourcePath);
-    });
-    this.registerMarkdownPostProcessor((element, context) => {
-      if (context.frontmatter?.type === "worktrace-daily") {
-        return this.renderDailyEntryControls(element, context.sourcePath);
-      }
     });
     this.registerMarkdownCodeBlockProcessor("worktrace-weekly-actions", (_source, element, context) => {
       this.renderWeeklyActions(element, context.sourcePath);
@@ -1250,23 +1246,6 @@ export default class WorkTracePlugin extends Plugin {
     element.dataset.worktraceDailySource = sourcePath;
   }
 
-  private async renderDailyEntryControls(element: HTMLElement, sourcePath: string): Promise<void> {
-    element.dataset.worktraceDailySource = sourcePath;
-    for (const button of Array.from(
-      element.querySelectorAll<HTMLButtonElement>("button.worktrace-daily-task-progress"),
-    )) {
-      if (button.dataset.worktraceBound) continue;
-      const taskId = button.dataset.taskId;
-      if (!taskId) continue;
-      button.dataset.worktraceBound = "true";
-      button.addEventListener("click", () => {
-        void this.openProgressForTask(taskId).catch((error: unknown) =>
-          this.reportError("Could not open progress log", error),
-        );
-      });
-    }
-  }
-
   private openDailyEntryManager(filePath: string, heading: string): void {
     let manager: DocumentEntryManagerModal;
     manager = new DocumentEntryManagerModal(
@@ -1720,6 +1699,7 @@ export default class WorkTracePlugin extends Plugin {
 
     await this.app.vault.process(file, (contents) => {
       let updated = normalizeDailySections(contents);
+      updated = upgradeDailyWorkTable(updated, items);
       for (const item of workItems) updated = appendDailyWorkItem(updated, item);
       for (const { item, changedAt } of waitingTransitions) {
         updated = appendDailyFollowUp(updated, item, changedAt);
