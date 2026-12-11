@@ -232,10 +232,14 @@ describe("progress log", () => {
       const once = appendDailyWorkItem(initial, item);
       const twice = appendDailyWorkItem(once, item);
       assert.equal((twice.match(/worktrace-daily-task:12345678-90ab-cdef-1234-567890abcdef:work/g) ?? []).length, 1);
+      assert.match(twice, /\| 12345678 \| Prepare release \| 短期 \|/);
       assert.match(twice, /\| 短期 \| <button[^>]+>记录进展<\/button>/);
+      assert.doesNotMatch(twice, /\[\[Tasks\//);
       assert.deepEqual(extractSectionEntries(twice, "## 工作记录"), [
         "12345678 — Prepare release — 短期",
       ]);
+      const withPipe = appendDailyWorkItem(initial, { ...item, title: "Prepare | release" });
+      assert.match(withPipe, /\| Prepare &#124; release \| 短期 \|/);
     });
 
     it("records each waiting transition once in the follow-up section", () => {

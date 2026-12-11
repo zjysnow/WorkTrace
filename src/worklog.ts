@@ -668,13 +668,14 @@ export function appendDailyWorkItem(markdown: string, item: WorkItem): string {
   if (tableIndex < 0) return normalized;
   let insertAt = tableIndex + 2;
   while (insertAt < lines.length && /^\|/.test(lines[insertAt].trim())) insertAt += 1;
-  const target = item.parentTaskId
-    ? `${item.filePath.replace(/\.md$/, "")}#^${subtaskBlockId(item.id)}`
-    : item.filePath.replace(/\.md$/, "");
   const id = item.id.slice(0, 8);
-  const title = item.title.replace(/\|/g, "&#124;");
+  const title = item.title
+    .replace(/&/g, "&amp;")
+    .replace(/\|/g, "&#124;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
   const kind = item.taskKind === "temporary" ? "短期" : "长期";
-  const row = `| [[${target}|${id}]] | [[${target}|${title}]] | ${kind} | <button class="worktrace-daily-task-progress" data-task-id="${item.id}">记录进展</button> ${marker} |`;
+  const row = `| ${id} | ${title} | ${kind} | <button class="worktrace-daily-task-progress" data-task-id="${item.id}">记录进展</button> ${marker} |`;
   lines.splice(insertAt, 0, row);
   return lines.join("\n");
 }

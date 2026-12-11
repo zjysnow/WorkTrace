@@ -1,6 +1,6 @@
 {
   "name": "worktrace",
-  "version": "0.2.42",
+  "version": "0.2.43",
   "private": true,
   "description": "Obsidian work tracking with Apple Reminders synchronization",
   "scripts": {

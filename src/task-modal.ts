@@ -66,6 +66,11 @@ export class TaskModal extends Modal {
       }
       statusSelect.value = this.status;
     };
+    const updateDueDateVisibility = (): void => {
+      if (!dueDateSetting) return;
+      dueDateSetting.settingEl.style.display =
+        !this.initial && this.taskKind === "long-term" ? "none" : "";
+    };
     const taskTypeSetting = new Setting(contentEl).setName("Task type");
     if (this.initial) {
       taskTypeSetting.setDesc(this.taskKind === "temporary" ? "短期任务" : "长期任务");
@@ -85,7 +90,7 @@ export class TaskModal extends Modal {
                 .setDesc(value === "temporary"
                   ? "短期任务必填；将同步为 Apple 提醒事项截止日期。"
                   : "Optional. Uses your local date.");
-              dueDateSetting.settingEl.toggleClass("is-hidden", value === "long-term");
+              updateDueDateVisibility();
             }
             updateStatusOptions();
           });
@@ -106,27 +111,27 @@ export class TaskModal extends Modal {
         text.setPlaceholder("Optional project or area").setValue(this.project).onChange((value) => (this.project = value)),
       );
 
-      dueDateSetting = new Setting(contentEl)
+    dueDateSetting = new Setting(contentEl)
       .setName(this.taskKind === "temporary" ? "最晚完成日期" : "Due date")
       .setDesc(
         this.taskKind === "temporary"
-            ? "短期任务必填；将同步为 Apple 提醒事项截止日期。"
+          ? "短期任务必填；将同步为 Apple 提醒事项截止日期。"
           : "Optional. Uses your local date.",
       )
       .addText((text) => {
         text.inputEl.type = "date";
         text.setValue(this.dueDate).onChange((value) => (this.dueDate = value));
       });
-      dueDateSetting.settingEl.toggleClass("is-hidden", !this.initial && this.taskKind === "long-term");
+    updateDueDateVisibility();
 
     new Setting(contentEl)
       .setName("Status")
       .addDropdown((dropdown) => {
-          statusSelect = dropdown.selectEl;
-          updateStatusOptions();
-          dropdown.onChange((value) => {
-            if (isWorkItemStatus(value)) this.status = value;
-          });
+        statusSelect = dropdown.selectEl;
+        updateStatusOptions();
+        dropdown.onChange((value) => {
+          if (isWorkItemStatus(value)) this.status = value;
+        });
       });
 
     new Setting(contentEl)
