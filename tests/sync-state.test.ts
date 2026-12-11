@@ -47,6 +47,7 @@ import {
   setManagedEntryUrgency,
   temporaryTaskSection,
   shouldSendDailyLogReminder,
+  shouldCreateCalendarNotes,
   subtaskBlockId,
   replaceWeeklySummary,
   temporaryWorkCarryForward,
@@ -631,6 +632,14 @@ describe("progress log", () => {
       assert.equal(shouldSendDailyLogReminder(mondayAfter, "17:00", "2026-12-07"), false);
       assert.equal(shouldSendDailyLogReminder(saturdayAfter, "17:00", ""), false);
       assert.equal(shouldSendDailyLogReminder(mondayAfter, "25:00", ""), false);
+    });
+
+    it("creates calendar notes at or after the configured local time", () => {
+      assert.equal(shouldCreateCalendarNotes(new Date(2026, 11, 11, 8, 59), "09:00"), false);
+      assert.equal(shouldCreateCalendarNotes(new Date(2026, 11, 11, 9, 0), "09:00"), true);
+      assert.equal(shouldCreateCalendarNotes(new Date(2026, 11, 11, 7, 30), "07:15"), true);
+      assert.equal(shouldCreateCalendarNotes(new Date(2026, 11, 11, 9, 0), "invalid"), false);
+      assert.equal(shouldCreateCalendarNotes(new Date(2026, 11, 11, 9, 0), "25:00"), false);
     });
 
     it("extracts work sections and creates a deterministic previous-week summary", () => {

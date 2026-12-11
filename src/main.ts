@@ -77,7 +77,6 @@ import {
   ensureTemporaryTaskIndicators,
   formatDailyWorkEntry,
   getIsoWeek,
-  isAfterNineLocal,
   localDateKey,
   listManagedEntries,
   localizeDailyHeadings,
@@ -89,6 +88,7 @@ import {
   replaceWeeklySummary,
   setManagedEntryStatus,
   stripManagedEntryAnchors,
+  shouldCreateCalendarNotes,
   shouldSendDailyLogReminder,
   setManagedEntryUrgency,
   temporaryTaskSection,
@@ -1685,7 +1685,7 @@ export default class WorkTracePlugin extends Plugin {
   }
 
   private async ensureCalendarNotes(date = new Date(), force = false): Promise<void> {
-    if (!force && !isAfterNineLocal(date)) return;
+    if (!force && !shouldCreateCalendarNotes(date, this.settings.calendarNoteCreationTime)) return;
     const week = getIsoWeek(date);
     const weekFolder = normalizePath(`${this.settings.weeksFolder.trim()}/${week.key}`);
     if (!this.settings.weeksFolder.trim()) throw new Error("Set a weekly notes folder in WorkTrace settings.");
@@ -2336,6 +2336,20 @@ class WorkTraceSettingTab extends PluginSettingTab {
           await this.plugin.saveSettings();
         }),
       );
+
+    new Setting(containerEl)
+      .setName("Automatic note creation time")
+      .setDesc("Create today's daily note and the current week's report at this local time or later. Manual open actions create notes immediately; defaults to 09:00.")
+      .addText((text) => {
+        text.inputEl.type = "time";
+        text.setValue(this.plugin.settings.calendarNoteCreationTime).onChange(async (value) => {
+          if (!/^\d{2}:\d{2}$/.test(value)) return;
+          const [hour, minute] = value.split(":").map(Number);
+          if (hour > 23 || minute > 59) return;
+          this.plugin.settings.calendarNoteCreationTime = value;
+          await this.plugin.saveSettings();
+        });
+      });
 
     new Setting(containerEl)
       .setName("Daily work-log reminder")

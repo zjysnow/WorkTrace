@@ -507,8 +507,11 @@ export function getIsoWeek(date: Date): IsoWeek {
   return { key: `${isoYear}-W${String(weekNumber).padStart(2, "0")}`, start, end };
 }
 
-export function isAfterNineLocal(date: Date): boolean {
-  return date.getHours() >= 9;
+export function shouldCreateCalendarNotes(now: Date, time: string): boolean {
+  if (!/^\d{2}:\d{2}$/.test(time)) return false;
+  const [hour, minute] = time.split(":").map(Number);
+  if (hour > 23 || minute > 59) return false;
+  return now.getHours() > hour || (now.getHours() === hour && now.getMinutes() >= minute);
 }
 
 export function shouldSendDailyLogReminder(now: Date, time: string, lastSentDate: string): boolean {

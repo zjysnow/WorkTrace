@@ -129,6 +129,7 @@ export interface WorkTraceSettings {
   selectedReminderSourceName: string;
   bridgeExecutable: string;
   syncIntervalMinutes: number;
+  calendarNoteCreationTime: string;
   dailyLogReminderEnabled: boolean;
   dailyLogReminderTime: string;
   useSystemNotifications: boolean;
@@ -143,6 +144,7 @@ export const DEFAULT_SETTINGS: WorkTraceSettings = {
   selectedReminderSourceName: "",
   bridgeExecutable: "",
   syncIntervalMinutes: 5,
+  calendarNoteCreationTime: "09:00",
   dailyLogReminderEnabled: true,
   dailyLogReminderTime: "17:00",
   useSystemNotifications: false,
