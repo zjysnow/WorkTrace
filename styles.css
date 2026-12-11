@@ -192,6 +192,21 @@
   margin: 0 0 8px;
 }
 
+.worktrace-daily-task-progress {
+  white-space: nowrap;
+}
+
+.worktrace-progress-history {
+  margin-bottom: 16px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.worktrace-progress-history li {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .worktrace-entry-textarea {
   box-sizing: border-box;
   display: block;

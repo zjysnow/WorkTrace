@@ -39,6 +39,10 @@ export function taskKindFolderName(kind: TaskKind): string {
   return kind === "temporary" ? "临时任务" : "长期任务";
 }
 
+export function taskKindLabel(kind: TaskKind): string {
+  return kind === "temporary" ? "短期任务" : "长期任务";
+}
+
 export function temporaryTaskDueDateMissing(kind: TaskKind, dueDate: string): boolean {
   return kind === "temporary" && dueDate.trim().length === 0;
 }
@@ -196,6 +200,28 @@ export function appendProgressEntry(markdown: string, entry: string): string {
 
   const insertAt = headingIndex + heading.length;
   return `${markdown.slice(0, insertAt)}\n\n${listItem}\n${markdown.slice(insertAt).replace(/^\s*/, "")}`;
+}
+
+export function listProgressEntries(markdown: string): string[] {
+  const heading = /^## Progress log\s*$/m.exec(markdown);
+  if (!heading || heading.index === undefined) return [];
+  const start = heading.index + heading[0].length;
+  const remainder = markdown.slice(start);
+  const nextHeading = /^#{1,6}\s+/m.exec(remainder);
+  const section = nextHeading ? remainder.slice(0, nextHeading.index) : remainder;
+  const entries: string[] = [];
+  let current: string[] | undefined;
+  for (const line of section.split(/\r?\n/)) {
+    const entry = line.match(/^-\s+(.*)$/);
+    if (entry) {
+      if (current) entries.push(current.join("\n"));
+      current = [entry[1]];
+    } else if (current && /^ {2,}\S/.test(line)) {
+      current.push(line.replace(/^ {2}/, ""));
+    }
+  }
+  if (current) entries.push(current.join("\n"));
+  return entries;
 }
 
 export function formatLocalDate(date = new Date()): string {

@@ -13,7 +13,6 @@ export interface SubtaskModalActions {
   create(): void;
   edit(item: WorkSubtask): void;
   toggle(item: WorkSubtask): Promise<void>;
-  addToToday(item: WorkSubtask): Promise<void>;
   open(item: WorkSubtask): Promise<void>;
 }
 
@@ -161,8 +160,6 @@ export class SubtaskManagerModal extends Modal {
 
       const edit = row.createEl("button", { text: "Edit" });
       edit.addEventListener("click", () => this.actions.edit(item));
-      const addToToday = row.createEl("button", { text: "Add to today" });
-      addToToday.addEventListener("click", () => this.run(this.actions.addToToday(item)));
     }
   }
 

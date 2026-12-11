@@ -21,7 +21,7 @@ import {
   formatLocalDate,
   getTaskMarkdown,
   isWorkItemStatus,
-  taskStatusIcon,
+  listProgressEntries,
   taskKindFolderName,
   taskCanCreateReminder,
   taskUrgencyIcon,
@@ -42,9 +42,6 @@ import {
 import { EventKitBridge } from "./bridge";
 import {
   extractTaskReferences,
-  collectTasksWithStatus,
-  formatDailyTaskEntry,
-  formatDailyTaskEntryInSection,
 } from "./task-links";
 import type { TaskLinkSuggestion } from "./task-links";
 import {
@@ -72,6 +69,8 @@ import {
   buildWeeklyReport,
   appendUniqueSectionEntry,
   appendSectionEntry,
+  appendDailyFollowUp,
+  appendDailyWorkItem,
   getManagedEntry,
   ensureActionCodeBlock,
   ensureTemporaryTaskIndicators,
@@ -80,7 +79,7 @@ import {
   localDateKey,
   listManagedEntries,
   localizeDailyHeadings,
-  normalizeTemporaryTaskEntry,
+  normalizeDailySections,
   removeManagedEntry,
   removeDailyWorkProgress,
   replaceManagedBlock,
@@ -91,8 +90,8 @@ import {
   shouldCreateCalendarNotes,
   shouldSendDailyLogReminder,
   setManagedEntryUrgency,
-  temporaryTaskSection,
-  temporaryWorkCarryForward,
+  taskShouldAppearInDailyWork,
+  taskWaitingTransitionsOnDate,
   subtaskBlockId,
   taskFileName,
   summarizePreviousWeek,
@@ -147,7 +146,13 @@ export default class WorkTracePlugin extends Plugin {
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
         if (!file || !this.isTaskFile(file)) return false;
-        if (!checking) this.openProgressModal(file);
+        if (!checking) {
+          void this.app.vault.read(file)
+            .then((contents) => this.openProgressForTask(
+              this.stringValue(this.readFrontmatter(contents).worktraceId),
+            ))
+            .catch((error: unknown) => this.reportError("Could not open progress log", error));
+        }
         return true;
       },
     });
@@ -376,14 +381,16 @@ export default class WorkTracePlugin extends Plugin {
       refresh: async () => this.loadItems(),
       create: () => this.openCreateModal(),
       toggleCompleted: async (item) => {
-        await this.setTaskStatus(item, item.completed ? "planned" : "completed");
+        await this.setTaskStatus(
+          item,
+          item.completed && item.taskKind === "temporary" ? "in-progress" : item.completed ? "planned" : "completed",
+        );
         await this.syncReminders(true);
         await this.refreshBoard();
       },
       edit: async (item) => this.openEditModal(item),
       addProgress: async (item) => {
-        const file = this.app.vault.getAbstractFileByPath(item.filePath);
-        if (file instanceof TFile) this.openProgressModal(file);
+        await this.openProgressForTask(item.id);
       },
       recreateReminder: async (item) => {
         try {
@@ -394,9 +401,6 @@ export default class WorkTracePlugin extends Plugin {
         } catch (error) {
           this.reportError("Could not recreate reminder", error);
         }
-      },
-      addToToday: async (item) => {
-        await this.addTaskToDailyNote(item, new Date());
       },
       manageSubtasks: (item) => this.openSubtaskManager(item),
     };
@@ -420,13 +424,12 @@ export default class WorkTracePlugin extends Plugin {
   }
 
   private openCreateModal(
-    addToToday = false,
     onFinished?: () => void,
     defaultStatus: WorkItemStatus = "planned",
     defaultTaskKind: TaskKind = "long-term",
   ): void {
     new TaskModal(this.app, undefined, (input) => {
-      void this.createItem(input, addToToday)
+      void this.createItem(input)
         .then(() => onFinished?.())
         .catch((error: unknown) => this.reportError("Could not create work item", error));
     }, defaultStatus, defaultTaskKind).open();
@@ -456,7 +459,6 @@ export default class WorkTracePlugin extends Plugin {
         subtask,
         subtask.completed ? "planned" : "completed",
       ),
-      addToToday: (subtask) => this.addSubtaskToDailyNote(parent, subtask, new Date()),
       open: (subtask) => this.openSubtaskReference(parent, subtask),
     });
     manager.open();
@@ -494,9 +496,6 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.updatedAt = now;
     });
     await this.updateParentSubtaskLinks(parent.id);
-    if (subtask.status === "in-progress" || subtask.status === "waiting") {
-      await this.ensureCalendarNotes(new Date(), true);
-    }
   }
 
   private async updateSubtask(
@@ -507,6 +506,7 @@ export default class WorkTracePlugin extends Plugin {
     const parent = await this.findTask(parentTaskId);
     if (!parent) throw new Error(`Parent task not found: ${parentTaskId}`);
     const now = new Date().toISOString();
+    const statusChanged = subtask.status !== input.status;
     await this.updateFrontmatter(parent.filePath, (frontmatter) => {
       frontmatter.subtasks = this.subtasksValue(frontmatter.subtasks).map((current) => {
         if (current.id !== subtask.id) return current;
@@ -525,7 +525,7 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.updatedAt = now;
     });
     await this.updateParentSubtaskLinks(parentTaskId);
-    if (input.status === "in-progress" || input.status === "waiting") {
+    if (statusChanged && (input.status === "in-progress" || input.status === "waiting")) {
       await this.ensureCalendarNotes(new Date(), true);
     }
   }
@@ -538,6 +538,7 @@ export default class WorkTracePlugin extends Plugin {
     const parent = await this.findTask(parentTaskId);
     if (!parent) throw new Error(`Parent task not found: ${parentTaskId}`);
     const now = new Date().toISOString();
+    const statusChanged = subtask.status !== status;
     await this.updateFrontmatter(parent.filePath, (frontmatter) => {
       frontmatter.subtasks = this.subtasksValue(frontmatter.subtasks).map((current) => {
         if (current.id !== subtask.id) return current;
@@ -553,7 +554,7 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.updatedAt = now;
     });
     await this.updateParentSubtaskLinks(parentTaskId);
-    if (status === "in-progress" || status === "waiting") {
+    if (statusChanged && (status === "in-progress" || status === "waiting")) {
       await this.ensureCalendarNotes(new Date(), true);
     }
   }
@@ -584,28 +585,6 @@ export default class WorkTracePlugin extends Plugin {
         }, markdown),
       );
     }
-  }
-
-  private async addSubtaskToDailyNote(
-    parent: WorkItem,
-    subtask: WorkSubtask,
-    date: Date,
-  ): Promise<void> {
-    await this.ensureCalendarNotes(date, true);
-    const week = getIsoWeek(date);
-    const path = normalizePath(`${this.settings.weeksFolder}/${week.key}/${localDateKey(date)}.md`);
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof TFile)) throw new Error(`Daily note was not created: ${path}`);
-    const marker = `<!-- worktrace-task:${subtask.id}:focus -->`;
-    const legacyMarker = `<!-- worktrace-task:${subtask.id} -->`;
-    const target = `${parent.filePath.replace(/\.md$/, "")}#^${subtaskBlockId(subtask.id)}`;
-    const entry = `- [[${target}|${subtask.title}]] ${marker}`;
-    await this.app.vault.process(file, (contents) => {
-      if (contents.includes(marker) || contents.includes(legacyMarker)) return contents;
-      return appendUniqueSectionEntry(contents, "## 今日重点", entry, marker);
-    });
-    await this.app.workspace.openLinkText(path, "", true);
-    new Notice(`Added subtask “${subtask.title}” to today's note.`);
   }
 
   private async openSubtaskReference(parent: WorkItem, subtask: WorkSubtask): Promise<void> {
@@ -639,9 +618,19 @@ export default class WorkTracePlugin extends Plugin {
     );
   }
 
-  private openProgressModal(file: TFile): void {
-    new ProgressModal(this.app, ({ text }) => {
-      void this.addProgress(file, text).catch((error: unknown) => this.reportError("Could not add progress", error));
+  private async openProgressForTask(taskId: string): Promise<void> {
+    const parents = await this.loadItems();
+    const parent = parents.find((item) => item.id === taskId || item.subtasks.some((subtask) => subtask.id === taskId));
+    if (!parent) throw new Error(`Task not found: ${taskId}`);
+    const subtask = parent.subtasks.find((item) => item.id === taskId);
+    const file = this.app.vault.getAbstractFileByPath(parent.filePath);
+    if (!(file instanceof TFile)) throw new Error(`Task note not found: ${parent.filePath}`);
+    const entries = listProgressEntries(await this.app.vault.read(file));
+    new ProgressModal(this.app, entries, ({ text }) => {
+      const progress = subtask ? `${subtask.title}: ${text}` : text;
+      void this.addProgress(file, progress).catch((error: unknown) =>
+        this.reportError("Could not add progress", error),
+      );
     }).open();
   }
 
@@ -654,11 +643,11 @@ export default class WorkTracePlugin extends Plugin {
       urgency: TaskUrgency;
       taskKind: TaskKind;
     },
-    addToToday = false,
   ): Promise<string> {
     if (temporaryTaskDueDateMissing(input.taskKind, input.dueDate)) {
-      throw new Error("Temporary tasks require a due date.");
+      throw new Error("Short-term tasks require a due date.");
     }
+    const status = input.taskKind === "temporary" ? "in-progress" : input.status;
     const folder = this.taskFolder(input.taskKind);
     await this.ensureFolder(folder);
     const id = crypto.randomUUID();
@@ -672,10 +661,10 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.dueDate = input.dueDate;
       frontmatter.taskKind = input.taskKind;
       frontmatter.urgency = input.urgency;
-      frontmatter.status = input.status;
-      frontmatter.completed = input.status === "completed";
+      frontmatter.status = status;
+      frontmatter.completed = status === "completed";
       frontmatter.statusHistory = [{
-        status: input.status,
+        status,
         changedAt: new Date().toISOString(),
       }];
       frontmatter.reminderList = this.settings.selectedReminderListName;
@@ -686,18 +675,8 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.updatedAt = new Date().toISOString();
     });
     new Notice("Work item created in Obsidian.");
-    if (
-      input.taskKind === "long-term" &&
-      (input.status === "in-progress" || input.status === "waiting")
-    ) {
+    if (input.taskKind === "temporary") {
       await this.ensureCalendarNotes(new Date(), true);
-    }
-    if (addToToday) {
-      const item = (await this.loadItems()).find((candidate) => candidate.id === id);
-      if (item) {
-        if (item.taskKind === "temporary") await this.addTemporaryTaskToDailyNote(item, new Date());
-        else await this.addTaskToDailyNote(item, new Date());
-      }
     }
     await this.syncReminders(true);
     await this.refreshBoard();
@@ -716,22 +695,24 @@ export default class WorkTracePlugin extends Plugin {
     },
   ): Promise<void> {
     if (temporaryTaskDueDateMissing(input.taskKind, input.dueDate)) {
-      throw new Error("Temporary tasks require a due date.");
+      throw new Error("Short-term tasks require a due date.");
     }
+    const status = input.taskKind === "temporary" ? "in-progress" : input.status;
+    const statusChanged = item.status !== status;
     await this.updateFrontmatter(item.filePath, (frontmatter) => {
       frontmatter.title = input.title;
       frontmatter.project = input.project;
       frontmatter.dueDate = input.dueDate;
       frontmatter.urgency = input.urgency;
       frontmatter.taskKind = input.taskKind;
-      if (frontmatter.status !== input.status) {
+      if (frontmatter.status !== status) {
         frontmatter.statusHistory = [
           ...this.statusHistoryValue(frontmatter.statusHistory),
-          { status: input.status, changedAt: new Date().toISOString() },
+          { status, changedAt: new Date().toISOString() },
         ];
       }
-      frontmatter.status = input.status;
-      frontmatter.completed = input.status === "completed";
+      frontmatter.status = status;
+      frontmatter.completed = status === "completed";
       frontmatter.updatedAt = new Date().toISOString();
     });
     const file = this.app.vault.getAbstractFileByPath(item.filePath);
@@ -742,12 +723,9 @@ export default class WorkTracePlugin extends Plugin {
     }
     await this.renameTaskFile(item.filePath, input.title, item.id, input.taskKind);
     if (input.taskKind === "temporary") {
-      await this.updateTemporaryTaskDailyMetadata(item.id, input.status, input.urgency);
+      await this.updateTemporaryTaskDailyMetadata(item.id, undefined, input.urgency);
     }
-    if (
-      input.taskKind === "long-term" &&
-      (input.status === "in-progress" || input.status === "waiting")
-    ) {
+    if (statusChanged && (status === "in-progress" || status === "waiting")) {
       await this.ensureCalendarNotes(new Date(), true);
     }
     await this.syncReminders(true);
@@ -755,7 +733,8 @@ export default class WorkTracePlugin extends Plugin {
   }
 
   private async addProgress(file: TFile, text: string): Promise<void> {
-    const entry = `${formatLocalDate()} — ${text}`;
+    const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date());
+    const entry = `${formatLocalDate()} ${time} — ${text}`;
     await this.app.vault.process(file, (contents) => appendProgressEntry(contents, entry));
     await this.updateFrontmatter(file.path, (frontmatter) => {
       frontmatter.updatedAt = new Date().toISOString();
@@ -900,10 +879,11 @@ export default class WorkTracePlugin extends Plugin {
       if (!title) continue;
       const filePath = normalizePath(`${folder}/${taskFileName(title, id)}`);
       if (this.app.vault.getAbstractFileByPath(filePath)) {
-        new Notice(`Could not import temporary work “${title}”: ${filePath} already exists.`, 10_000);
+        new Notice(`Could not import short-term work “${title}”: ${filePath} already exists.`, 10_000);
         continue;
       }
-      const status = entry.status ?? "planned";
+      const importedStatus = entry.status ?? "in-progress";
+      const status = importedStatus === "planned" ? "in-progress" : importedStatus;
       const file = await this.app.vault.create(
         filePath,
         getTaskMarkdown(title, formatLocalDate(new Date(`${date}T12:00:00`))),
@@ -967,10 +947,18 @@ export default class WorkTracePlugin extends Plugin {
     await this.ensureFolder(folder);
     const path = normalizePath(`${folder}/任务总览.md`);
     const existing = this.app.vault.getAbstractFileByPath(path);
-    if (existing instanceof TFile) return existing;
+    if (existing instanceof TFile) {
+      await this.app.vault.process(existing, (contents) =>
+        contents.replace(
+          "通过下方两个任务表格分别管理长期任务与临时任务；临时任务需要设置最晚完成日期，并同步到 Apple 提醒事项。",
+          "通过下方两个任务表格分别管理长期任务与短期任务；短期任务需要设置最晚完成日期，并同步到 Apple 提醒事项。",
+        ),
+      );
+      return existing;
+    }
     return this.app.vault.create(
       path,
-      `# WorkTrace 任务总览\n\n通过下方两个任务表格分别管理长期任务与临时任务；临时任务需要设置最晚完成日期，并同步到 Apple 提醒事项。\n\n\`\`\`worktrace-tasks\n\`\`\`\n`,
+      `# WorkTrace 任务总览\n\n通过下方两个任务表格分别管理长期任务与短期任务；短期任务需要设置最晚完成日期，并同步到 Apple 提醒事项。\n\n\`\`\`worktrace-tasks\n\`\`\`\n`,
     );
   }
 
@@ -1121,11 +1109,11 @@ export default class WorkTracePlugin extends Plugin {
     };
     const createLongTerm = headerActions.createEl("button", { text: "新增长期任务" });
     createLongTerm.addEventListener("click", () =>
-      this.openCreateModal(false, refreshDashboard, "planned", "long-term"),
+      this.openCreateModal(refreshDashboard, "planned", "long-term"),
     );
-    const createTemporary = headerActions.createEl("button", { text: "新增临时任务" });
+    const createTemporary = headerActions.createEl("button", { text: "新增短期任务" });
     createTemporary.addEventListener("click", () =>
-      this.openCreateModal(false, refreshDashboard, "planned", "temporary"),
+      this.openCreateModal(refreshDashboard, "in-progress", "temporary"),
     );
     const refresh = headerActions.createEl("button", { text: "Refresh" });
     refresh.addEventListener("click", refreshDashboard);
@@ -1142,7 +1130,7 @@ export default class WorkTracePlugin extends Plugin {
     );
     const temporarySection = element.createDiv({ cls: "worktrace-dashboard-section" });
     const temporaryItems = items.filter((item) => item.taskKind === "temporary");
-    temporarySection.createEl("h3", { text: `临时任务 (${temporaryItems.length})` });
+    temporarySection.createEl("h3", { text: `短期任务 (${temporaryItems.length})` });
     this.renderTaskDashboardItems(
       temporarySection,
       temporaryItems,
@@ -1175,7 +1163,10 @@ export default class WorkTracePlugin extends Plugin {
       checkbox.setAttribute("aria-label", item.completed ? "Reopen task" : "Complete task");
       checkbox.addEventListener("change", () => {
         void (async () => {
-          await this.setTaskStatus(item, item.completed ? "planned" : "completed");
+          await this.setTaskStatus(
+            item,
+            item.completed && item.taskKind === "temporary" ? "in-progress" : item.completed ? "planned" : "completed",
+          );
           await this.syncReminders(true);
           await this.renderTaskDashboard(dashboard);
         })().catch((error: unknown) =>
@@ -1207,18 +1198,6 @@ export default class WorkTracePlugin extends Plugin {
       edit.addEventListener("click", () => this.openEditModal(item, refreshDashboard));
       const subtasks = actions.createEl("button", { text: "Subtasks" });
       subtasks.addEventListener("click", () => this.openSubtaskManager(item));
-      const addToday = actions.createEl("button", { text: "Add to today" });
-      addToday.addEventListener("click", () => {
-        if (item.taskKind === "temporary") {
-          void this.addTemporaryTaskToDailyNote(item, new Date()).catch((error: unknown) =>
-            this.reportError("Could not add temporary task to today's note", error),
-          );
-        } else {
-          void this.addTaskToDailyNote(item, new Date()).catch((error: unknown) =>
-            this.reportError("Could not add task to today's note", error),
-          );
-        }
-      });
     }
   }
 
@@ -1231,8 +1210,9 @@ export default class WorkTracePlugin extends Plugin {
 
     const addProgress = actions.createEl("button", { text: "记录进展" });
     addProgress.addEventListener("click", () => {
-      const file = this.app.vault.getAbstractFileByPath(item.filePath);
-      if (file instanceof TFile) this.openProgressModal(file);
+      void this.openProgressForTask(item.id).catch((error: unknown) =>
+        this.reportError("Could not open progress log", error),
+      );
     });
 
     const addOutcome = actions.createEl("button", { text: "填写结果" });
@@ -1259,42 +1239,31 @@ export default class WorkTracePlugin extends Plugin {
 
   private renderDailyActions(element: HTMLElement, sourcePath: string): void {
     element.addClass("worktrace-document-actions");
-    const newFocusTask = element.createEl("button", { text: "新建今日重点任务" });
-    newFocusTask.addEventListener("click", () =>
-      this.openCreateModal(false, undefined, "in-progress"),
+    const newLongTermTask = element.createEl("button", { text: "新增长期任务" });
+    newLongTermTask.addEventListener("click", () =>
+      this.openCreateModal(undefined, "planned", "long-term"),
     );
-    const newFollowUpTask = element.createEl("button", { text: "新建待跟进任务" });
-    newFollowUpTask.addEventListener("click", () =>
-      this.openCreateModal(false, undefined, "waiting"),
+    const newShortTermTask = element.createEl("button", { text: "新增短期任务" });
+    newShortTermTask.addEventListener("click", () =>
+      this.openCreateModal(undefined, "in-progress", "temporary"),
     );
     element.dataset.worktraceDailySource = sourcePath;
   }
 
   private async renderDailyEntryControls(element: HTMLElement, sourcePath: string): Promise<void> {
-    for (const heading of Array.from(element.querySelectorAll<HTMLElement>("h2"))) {
-      const section = heading.textContent?.trim() ?? "";
-      if (section !== "工作记录" && section !== "临时工作与协作") continue;
-      if (heading.dataset.worktraceSectionActions) continue;
-
-      const actions = heading.createDiv({ cls: "worktrace-daily-section-actions" });
-      heading.insertAdjacentElement("afterend", actions);
-      const isTemporary = section === "临时工作与协作";
-      const markdownHeading = `## ${section}`;
-      const add = actions.createEl("button", {
-        text: isTemporary ? "＋ 添加临时工作" : "＋ 添加记录",
-      });
-      add.addEventListener("click", () => {
-        this.openDocumentEntryModal(
-          sourcePath,
-          markdownHeading,
-          isTemporary ? "记录临时工作" : "记录工作内容",
-          isTemporary ? "填写临时事项、协作内容及处理结果" : "填写今天做了什么、结果或下一步",
-          isTemporary,
+    element.dataset.worktraceDailySource = sourcePath;
+    for (const button of Array.from(
+      element.querySelectorAll<HTMLButtonElement>("button.worktrace-daily-task-progress"),
+    )) {
+      if (button.dataset.worktraceBound) continue;
+      const taskId = button.dataset.taskId;
+      if (!taskId) continue;
+      button.dataset.worktraceBound = "true";
+      button.addEventListener("click", () => {
+        void this.openProgressForTask(taskId).catch((error: unknown) =>
+          this.reportError("Could not open progress log", error),
         );
       });
-      const manage = actions.createEl("button", { text: "管理条目" });
-      manage.addEventListener("click", () => this.openDailyEntryManager(sourcePath, markdownHeading));
-      heading.dataset.worktraceSectionActions = "true";
     }
   }
 
@@ -1433,7 +1402,7 @@ export default class WorkTracePlugin extends Plugin {
     const date = this.stringValue(dateProperties.date) || dailyFile.basename;
     const progress = `${date} — ${title}${content.trim() ? `\n${content.trim()}` : ""}`;
     const taskFile = this.app.vault.getAbstractFileByPath(task.filePath);
-    if (!(taskFile instanceof TFile)) throw new Error(`Temporary task note not found: ${task.filePath}`);
+    if (!(taskFile instanceof TFile)) throw new Error(`Short-term task note not found: ${task.filePath}`);
     let changed = false;
     await this.app.vault.process(taskFile, (contents) => {
       const updated = remove
@@ -1513,7 +1482,7 @@ export default class WorkTracePlugin extends Plugin {
     let taskId: string = entryId;
     if (heading === "## 临时工作与协作") {
       if (!title || !status || !urgency || !dueDate) {
-        throw new Error("Temporary task title, status, urgency, and due date are required.");
+        throw new Error("Short-term task title, status, urgency, and due date are required.");
       }
       taskId = await this.createItem({
         title: title.trim(),
@@ -1710,8 +1679,13 @@ export default class WorkTracePlugin extends Plugin {
     if (dailyFile instanceof TFile) {
       const daily = await this.app.vault.read(dailyFile);
       const prepared = stripManagedEntryAnchors(
-        ensureTemporaryTaskIndicators(
-          ensureActionCodeBlock(localizeDailyHeadings(daily), "worktrace-daily-actions"),
+        normalizeDailySections(
+          ensureTemporaryTaskIndicators(
+            ensureActionCodeBlock(
+              localizeDailyHeadings(daily),
+              "worktrace-daily-actions",
+            ),
+          ),
         ),
       );
       if (prepared !== daily) {
@@ -1724,100 +1698,34 @@ export default class WorkTracePlugin extends Plugin {
   }
 
   private async addCurrentTasksToDailyNote(file: TFile, date: Date): Promise<void> {
-    const items = await this.loadItems();
-    const longTermItems = items.filter((item) => item.taskKind === "long-term");
-    const taskEntries = [
-      ...collectTasksWithStatus(longTermItems, "in-progress").map((task) => ({
-        task,
-        section: "focus" as const,
-        heading: "## 今日重点",
+    const dateKey = localDateKey(date);
+    const items = (await this.loadItems()).flatMap((parent) => [
+      parent,
+      ...parent.subtasks.map((subtask): WorkItem => ({
+        ...parent,
+        id: subtask.id,
+        parentTaskId: parent.id,
+        title: subtask.title,
+        urgency: subtask.urgency,
+        completed: subtask.completed,
+        status: subtask.status,
+        statusHistory: subtask.statusHistory,
+        subtasks: [],
       })),
-      ...collectTasksWithStatus(longTermItems, "waiting").map((task) => ({
-        task,
-        section: "follow-up" as const,
-        heading: "## 待跟进",
-      })),
-    ];
-    const contents = await this.app.vault.read(file);
-    const missingTasks = taskEntries.filter(({ task, section }) =>
-      !contents.includes(`<!-- worktrace-task:${task.id}:${section} -->`) &&
-      !(section === "focus" && contents.includes(`<!-- worktrace-task:${task.id} -->`))
-    );
-    if (missingTasks.length > 0) {
-      await this.app.vault.process(file, (contents) =>
-        missingTasks.reduce(
-          (updated, { task, section, heading }) => appendUniqueSectionEntry(
-            updated,
-            heading,
-            formatDailyTaskEntryInSection(task, section),
-            `<!-- worktrace-task:${task.id}:${section} -->`,
-          ),
-          contents,
-        ),
-      );
-    }
-    await this.addTemporaryWorkToDailyNote(file, date);
-  }
-
-  private async addTemporaryWorkToDailyNote(file: TFile, date: Date): Promise<void> {
-    const previousFile = this.findPreviousDailyNote(date);
-    if (!previousFile) return;
-    const previousContents = await this.app.vault.read(previousFile);
-    const currentContents = await this.app.vault.read(file);
-    const previousEntries = listManagedEntries(previousContents).filter((entry) =>
-      entry.temporaryTaskId && entry.status && temporaryTaskSection(entry.status)
-    );
-    const previousByTaskId = new Map(
-      previousEntries.flatMap((entry) => entry.temporaryTaskId ? [[entry.temporaryTaskId, entry] as const] : []),
+    ]);
+    const workItems = items.filter((item) => taskShouldAppearInDailyWork(item, dateKey));
+    const waitingTransitions = items.flatMap((item) =>
+      taskWaitingTransitionsOnDate(item, dateKey).map((event) => ({ item, changedAt: event.changedAt }))
     );
 
     await this.app.vault.process(file, (contents) => {
-      let updated = contents;
-      const currentEntries = listManagedEntries(updated);
-      for (const entry of currentEntries) {
-        const taskId = entry.temporaryTaskId;
-        if (!taskId || !entry.status || !entry.id) continue;
-        const carryMarker = `<!-- worktrace-temp-carry:${taskId} -->`;
-        if (!updated.includes(carryMarker)) continue;
-        const source = previousByTaskId.get(taskId);
-        if (!source?.status || !temporaryTaskSection(source.status)) continue;
-        updated = normalizeTemporaryTaskEntry(
-          updated,
-          entry.id,
-          source.title ?? source.label.replace(/^\d{1,2}:\d{2}\s+—\s+/, ""),
-          source.status,
-          source.urgency,
-        );
+      let updated = normalizeDailySections(contents);
+      for (const item of workItems) updated = appendDailyWorkItem(updated, item);
+      for (const { item, changedAt } of waitingTransitions) {
+        updated = appendDailyFollowUp(updated, item, changedAt);
       }
-
-      return temporaryWorkCarryForward(previousContents, updated).reduce((next, entry) => {
-        const taskId = entry.temporaryTaskId;
-        if (!taskId || !entry.status) return next;
-        const heading = entry.status ? temporaryTaskSection(entry.status) : undefined;
-        if (!heading) return next;
-        const title = entry.title ?? entry.label.replace(/^\d{1,2}:\d{2}\s+—\s+/, "");
-        const urgency = entry.urgency ? ` ${taskUrgencyIcon(entry.urgency)}` : "";
-        const statusIcon = taskStatusIcon(entry.status);
-        const contentLines = entry.content ? entry.content.split(/\r?\n/) : [];
-        const entryId = crypto.randomUUID();
-        const carryMarker = `<!-- worktrace-temp-carry:${taskId} -->`;
-        const line = `- ${title} ${statusIcon}${urgency} <!-- worktrace-entry:${entryId} --> <!-- worktrace-temp-task:${taskId} --> <!-- worktrace-temp-status:${entry.status} --> ${carryMarker}${contentLines.map((content) => `\n  ${content}`).join("")}`;
-        return appendUniqueSectionEntry(next, heading, line, carryMarker);
-      }, updated);
+      return updated;
     });
-  }
-
-  private findPreviousDailyNote(date: Date): TFile | undefined {
-    const weeksFolder = normalizePath(this.settings.weeksFolder.trim());
-    for (let offset = 1; offset <= 366; offset += 1) {
-      const previousDate = new Date(date);
-      previousDate.setDate(previousDate.getDate() - offset);
-      const week = getIsoWeek(previousDate);
-      const path = normalizePath(`${weeksFolder}/${week.key}/${localDateKey(previousDate)}.md`);
-      const file = this.app.vault.getAbstractFileByPath(path);
-      if (file instanceof TFile) return file;
-    }
-    return undefined;
   }
 
   private async collectPreviousWeekSummary(week: ReturnType<typeof getIsoWeek>): Promise<string> {
@@ -1871,64 +1779,6 @@ export default class WorkTracePlugin extends Plugin {
     await this.ensureCalendarNotes(date, true);
     const week = getIsoWeek(date);
     const path = normalizePath(`${this.settings.weeksFolder}/${week.key}/周报.md`);
-    await this.app.workspace.openLinkText(path, "", true);
-  }
-
-  private async addTaskToDailyNote(item: WorkItem, date: Date): Promise<void> {
-    await this.ensureCalendarNotes(date, true);
-    const week = getIsoWeek(date);
-    const path = normalizePath(`${this.settings.weeksFolder}/${week.key}/${localDateKey(date)}.md`);
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof TFile)) throw new Error(`Daily note was not created: ${path}`);
-    const suggestion: TaskLinkSuggestion = {
-      id: item.id,
-      title: item.title,
-      status: this.statusLabel(item.status),
-      filePath: item.filePath,
-    };
-    const marker = `<!-- worktrace-task:${item.id}:focus -->`;
-    const legacyMarker = `<!-- worktrace-task:${item.id} -->`;
-    await this.app.vault.process(file, (contents) => {
-      if (contents.includes(marker) || contents.includes(legacyMarker)) return contents;
-      return appendUniqueSectionEntry(
-        contents,
-        "## 今日重点",
-        formatDailyTaskEntry(suggestion),
-        marker,
-      );
-    });
-    await this.app.workspace.openLinkText(path, "", true);
-    new Notice(`Added “${item.title}” to today's note.`);
-  }
-
-  private async addTemporaryTaskToDailyNote(item: WorkItem, date: Date): Promise<void> {
-    if (!item.dueDate) throw new Error("Temporary tasks need a due date before adding them to a daily note.");
-    await this.ensureCalendarNotes(date, true);
-    const week = getIsoWeek(date);
-    const path = normalizePath(`${this.settings.weeksFolder}/${week.key}/${localDateKey(date)}.md`);
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof TFile)) throw new Error(`Daily note was not created: ${path}`);
-    const contents = await this.app.vault.read(file);
-    if (listManagedEntries(contents).some((entry) => entry.temporaryTaskId === item.id)) return;
-    const entryId = crypto.randomUUID();
-    const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(date);
-    const line = formatDailyWorkEntry(item.title, "", time, entryId, {
-      temporary: true,
-      status: item.status,
-      urgency: item.urgency,
-    }).replace(
-      `<!-- worktrace-temp-task:${entryId} -->`,
-      `<!-- worktrace-temp-task:${item.id} -->`,
-    );
-    await this.app.vault.process(file, (markdown) =>
-      appendUniqueSectionEntry(
-        markdown,
-        "## 临时工作与协作",
-        line,
-        `<!-- worktrace-temp-task:${item.id} -->`,
-      ),
-    );
-    await this.syncTemporaryTaskProgress(file, item.id, entryId, item.title, "");
     await this.app.workspace.openLinkText(path, "", true);
   }
 
@@ -2183,19 +2033,21 @@ export default class WorkTracePlugin extends Plugin {
   }
 
   private async setTaskStatus(item: WorkItem, status: WorkItemStatus): Promise<void> {
+    const nextStatus = item.taskKind === "temporary" && status === "planned" ? "in-progress" : status;
+    const statusChanged = item.status !== nextStatus;
     await this.updateFrontmatter(item.filePath, (frontmatter) => {
-      if (frontmatter.status !== status) {
+      if (frontmatter.status !== nextStatus) {
         frontmatter.statusHistory = [
           ...this.statusHistoryValue(frontmatter.statusHistory),
-          { status, changedAt: new Date().toISOString() },
+          { status: nextStatus, changedAt: new Date().toISOString() },
         ];
       }
-      frontmatter.status = status;
-      frontmatter.completed = status === "completed";
+      frontmatter.status = nextStatus;
+      frontmatter.completed = nextStatus === "completed";
       frontmatter.updatedAt = new Date().toISOString();
     });
-    if (item.taskKind === "temporary") {
-      await this.updateTemporaryTaskDailyMetadata(item.id, status);
+    if (statusChanged && (nextStatus === "in-progress" || nextStatus === "waiting")) {
+      await this.ensureCalendarNotes(new Date(), true);
     }
   }
 
@@ -2231,7 +2083,7 @@ class WorkTraceSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Task notes folder")
-      .setDesc("Root folder. WorkTrace stores notes in its 长期任务 and 临时任务 subfolders.")
+      .setDesc("Root folder. WorkTrace stores short-term notes in the existing 临时任务 subfolder for compatibility.")
       .addText((text) =>
         text.setPlaceholder("Tasks").setValue(this.plugin.settings.tasksFolder).onChange(async (value) => {
           this.plugin.settings.tasksFolder = value.trim() || DEFAULT_SETTINGS.tasksFolder;

@@ -10,7 +10,6 @@ export interface WorkTraceViewActions {
   edit(item: WorkItem): Promise<void>;
   addProgress(item: WorkItem): Promise<void>;
   recreateReminder(item: WorkItem): Promise<void>;
-  addToToday(item: WorkItem): Promise<void>;
   manageSubtasks(item: WorkItem): void;
 }
 
@@ -102,8 +101,6 @@ export class WorkTraceView extends ItemView {
     edit.addEventListener("click", () => this.run(this.actions.edit(item)));
     const progress = actions.createEl("button", { text: "Add progress" });
     progress.addEventListener("click", () => this.run(this.actions.addProgress(item)));
-    const addToToday = actions.createEl("button", { text: "Add to today" });
-    addToToday.addEventListener("click", () => this.run(this.actions.addToToday(item)));
     const subtasks = actions.createEl("button", { text: "Subtasks" });
     subtasks.addEventListener("click", () => this.actions.manageSubtasks(item));
     if (item.syncStatus === "missing") {

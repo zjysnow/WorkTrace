@@ -527,7 +527,7 @@ export function buildDailyNote(date: Date): string {
   const dateKey = localDateKey(date);
   const week = getIsoWeek(date);
   const weekday = new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(date);
-  return `---\ntype: worktrace-daily\ndate: ${dateKey}\nweek: ${week.key}\n---\n\n# ${dateKey} ${weekday}\n\n\`\`\`worktrace-daily-actions\n\`\`\`\n\n## 今日重点\n\n## 工作记录\n\n## 临时工作与协作\n\n## 待跟进\n\n`;
+  return `---\ntype: worktrace-daily\ndate: ${dateKey}\nweek: ${week.key}\n---\n\n# ${dateKey} ${weekday}\n\n\`\`\`worktrace-daily-actions\n\`\`\`\n\n## 工作记录\n\n| ID | 任务名称 | 类型 | 记录进展 |\n| --- | --- | --- | --- |\n\n## 待跟进\n\n`;
 }
 
 export function buildWeeklyReport(week: IsoWeek, previousWeekSummary: string): string {
@@ -549,6 +549,171 @@ export function localizeDailyHeadings(markdown: string): string {
     .replace(/^## Work log\s*$/gm, "## 工作记录")
     .replace(/^## Unplanned work \/ collaboration\s*$/gm, "## 临时工作与协作")
     .replace(/^## Follow-up\s*$/gm, "## 待跟进");
+}
+
+export function normalizeDailySections(markdown: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const prefix: string[] = [];
+  const sections: Array<{ heading: string; lines: string[] }> = [];
+  let current: { heading: string; lines: string[] } | undefined;
+  for (const line of lines) {
+    const heading = line.match(/^##\s+(.+?)\s*$/);
+    if (heading) {
+      current = { heading: heading[1], lines: [] };
+      sections.push(current);
+    } else if (current) {
+      current.lines.push(line);
+    } else {
+      prefix.push(line);
+    }
+  }
+
+  const workHeadings = new Set(["今日重点", "工作记录", "临时工作与协作"]);
+  const followUpHeadings = new Set(["待跟进"]);
+  const workContent: string[] = [];
+  const followUpContent: string[] = [];
+  const otherSections: string[] = [];
+  let insertedWork = false;
+  let insertedFollowUp = false;
+
+  for (const section of sections) {
+    const content = section.lines.join("\n").trim();
+    if (workHeadings.has(section.heading)) {
+      if (!insertedWork) {
+        otherSections.push("## 工作记录");
+        insertedWork = true;
+      }
+      if (section.heading === "临时工作与协作") {
+        const routed = splitLegacyTemporaryEntries(content);
+        if (routed.work) workContent.push(routed.work);
+        if (routed.waiting) {
+          if (!insertedFollowUp) {
+            otherSections.push("## 待跟进");
+            insertedFollowUp = true;
+          }
+          followUpContent.push(routed.waiting);
+        }
+      } else if (content) {
+        workContent.push(content);
+      }
+    } else if (followUpHeadings.has(section.heading)) {
+      if (!insertedFollowUp) {
+        otherSections.push("## 待跟进");
+        insertedFollowUp = true;
+      }
+      if (content) followUpContent.push(content);
+    } else {
+      otherSections.push(`## ${section.heading}${content ? `\n\n${content}` : ""}`);
+    }
+  }
+
+  if (!insertedWork) otherSections.unshift("## 工作记录");
+  if (!insertedFollowUp) {
+    const workIndex = otherSections.findIndex((section) => section === "## 工作记录");
+    otherSections.splice(workIndex + 1, 0, "## 待跟进");
+  }
+
+  const normalized = otherSections.map((section) => {
+    if (section === "## 工作记录") {
+      const content = workContent.join("\n\n");
+      const table = "| ID | 任务名称 | 类型 | 记录进展 |\n| --- | --- | --- | --- |";
+      const hasTable = /^\|\s*ID\s*\|/m.test(content);
+      return `## 工作记录\n\n${hasTable ? content : `${table}${content ? `\n\n${content}` : ""}`}`;
+    }
+    if (section === "## 待跟进") {
+      const content = followUpContent.join("\n\n");
+      return `## 待跟进${content ? `\n\n${content}` : ""}`;
+    }
+    return section;
+  });
+  const leading = prefix.join("\n").replace(/\s+$/, "");
+  return `${leading ? `${leading}\n\n` : ""}${normalized.join("\n\n")}\n`;
+}
+
+function splitLegacyTemporaryEntries(content: string): { work: string; waiting: string } {
+  const lines = content.split(/\r?\n/);
+  const work: string[] = [];
+  const waiting: string[] = [];
+  let entry: string[] = [];
+  const flush = (): void => {
+    if (entry.length === 0) return;
+    const destination = entry.some((line) => /<!-- worktrace-temp-status:waiting -->/i.test(line))
+      ? waiting
+      : work;
+    destination.push(...entry);
+    entry = [];
+  };
+  for (const line of lines) {
+    if (/^[-*]\s+/.test(line)) flush();
+    if (!line.trim() && entry.length === 0) continue;
+    entry.push(line);
+  }
+  flush();
+  return {
+    work: work.join("\n").trim(),
+    waiting: waiting.join("\n").trim(),
+  };
+}
+
+export function appendDailyWorkItem(markdown: string, item: WorkItem): string {
+  const marker = `<!-- worktrace-daily-task:${item.id}:work -->`;
+  if (markdown.includes(marker)) return markdown;
+  const normalized = normalizeDailySections(markdown);
+  const lines = normalized.split(/\r?\n/);
+  const headingIndex = lines.findIndex((line) => line.trim() === "## 工作记录");
+  if (headingIndex < 0) return normalized;
+  const tableIndex = lines.findIndex((line, index) =>
+    index > headingIndex && /^\|\s*ID\s*\|/.test(line),
+  );
+  if (tableIndex < 0) return normalized;
+  let insertAt = tableIndex + 2;
+  while (insertAt < lines.length && /^\|/.test(lines[insertAt].trim())) insertAt += 1;
+  const target = item.parentTaskId
+    ? `${item.filePath.replace(/\.md$/, "")}#^${subtaskBlockId(item.id)}`
+    : item.filePath.replace(/\.md$/, "");
+  const id = item.id.slice(0, 8);
+  const title = item.title.replace(/\|/g, "&#124;");
+  const kind = item.taskKind === "temporary" ? "短期" : "长期";
+  const row = `| [[${target}|${id}]] | [[${target}|${title}]] | ${kind} | <button class="worktrace-daily-task-progress" data-task-id="${item.id}">记录进展</button> ${marker} |`;
+  lines.splice(insertAt, 0, row);
+  return lines.join("\n");
+}
+
+export function appendDailyFollowUp(markdown: string, item: WorkItem, changedAt: string): string {
+  const date = localDateKey(new Date(changedAt));
+  const marker = `<!-- worktrace-daily-task:${item.id}:waiting:${date} -->`;
+  const target = item.parentTaskId
+    ? `${item.filePath.replace(/\.md$/, "")}#^${subtaskBlockId(item.id)}`
+    : item.filePath.replace(/\.md$/, "");
+  const row = `- ${formatLocalStatusDate(changedAt)} — [[${target}|${item.title}]]（${item.taskKind === "temporary" ? "短期" : "长期"}任务）${marker}`;
+  return appendUniqueSectionEntry(normalizeDailySections(markdown), "## 待跟进", row, marker);
+}
+
+export function taskShouldAppearInDailyWork(item: WorkItem, dateKey: string): boolean {
+  if (item.status !== "in-progress") return false;
+  const firstStatus = item.statusHistory[0];
+  if (!firstStatus) return true;
+  const createdDate = statusDateKey(firstStatus.changedAt);
+  if (createdDate < dateKey) return true;
+  if (item.taskKind === "temporary" && createdDate === dateKey) return true;
+  return item.statusHistory.some((event, index) =>
+    index > 0 &&
+    event.status === "in-progress" &&
+    statusDateKey(event.changedAt) === dateKey
+  );
+}
+
+export function taskWaitingTransitionsOnDate(item: WorkItem, dateKey: string): StatusHistoryEntry[] {
+  return item.statusHistory.filter((event, index) =>
+    index > 0 &&
+    event.status === "waiting" &&
+    statusDateKey(event.changedAt) === dateKey
+  );
+}
+
+function statusDateKey(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : localDateKey(date);
 }
 
 export function replaceWeeklySummary(markdown: string, summary: string): string {
@@ -657,11 +822,43 @@ export function extractSectionEntries(markdown: string, heading: string): string
   const remainder = markdown.slice(contentStart);
   const nextHeading = /^#{1,6}\s+/m.exec(remainder);
   const section = nextHeading ? remainder.slice(0, nextHeading.index) : remainder;
-  return section
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => /^[-*]\s+\S/.test(line))
-    .map((line) => line.replace(/^[-*]\s+/, ""));
+  return section.split(/\r?\n/).flatMap((line) => {
+    const trimmed = line.trim();
+    if (/^[-*]\s+\S/.test(trimmed)) return [trimmed.replace(/^[-*]\s+/, "")];
+    if (!trimmed.startsWith("|") || /^\|\s*:?-{2,}/.test(trimmed)) return [];
+    const cells = splitMarkdownTableRow(trimmed)
+      .map((cell) => cell.trim());
+    if (cells.length < 3 || cells[0] === "ID") return [];
+    return [cells.slice(0, 3).join(" — ").replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")];
+  });
+}
+
+function formatLocalStatusDate(value: string): string {
+  const date = new Date(value);
+  return `${localDateKey(date)} ${new Intl.DateTimeFormat(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date)}`;
+}
+
+function splitMarkdownTableRow(row: string): string[] {
+  const cells: string[] = [];
+  let start = 1;
+  let inWikiLink = false;
+  for (let index = 1; index < row.length - 1; index += 1) {
+    if (row.startsWith("[[", index)) {
+      inWikiLink = true;
+      index += 1;
+    } else if (row.startsWith("]]", index)) {
+      inWikiLink = false;
+      index += 1;
+    } else if (row[index] === "|" && !inWikiLink) {
+      cells.push(row.slice(start, index));
+      start = index + 1;
+    }
+  }
+  cells.push(row.slice(start, -1));
+  return cells;
 }
 
 function escapeRegExp(value: string): string {

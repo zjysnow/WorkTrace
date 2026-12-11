@@ -4,6 +4,8 @@ import {
   appendProgressEntry,
   decideCompletionSync,
   getTaskMarkdown,
+  listProgressEntries,
+  taskKindLabel,
   taskKindFolderName,
   taskCanCreateReminder,
   temporaryTaskDueDateMissing,
@@ -12,6 +14,7 @@ import {
   taskUrgencyLabel,
   taskUrgencyValue,
 } from "../src/model";
+import type { WorkItem } from "../src/model";
 import { bridgeExecutableInAppBundle, resolveBridgeExecutable } from "../src/bridge-path";
 import { compareVersions, helperUpdateAvailable, parseHelperRelease, sha256Hex } from "../src/helper-release";
 import {
@@ -25,6 +28,8 @@ import {
 import { join } from "path";
 import {
   addDays,
+  appendDailyFollowUp,
+  appendDailyWorkItem,
   appendSectionEntry,
   appendUniqueSectionEntry,
   buildDailyNote,
@@ -37,6 +42,7 @@ import {
   getManagedEntry,
   listManagedEntries,
   localizeDailyHeadings,
+  normalizeDailySections,
   normalizeTemporaryTaskEntry,
   replaceManagedEntryContent,
   removeManagedEntry,
@@ -46,6 +52,8 @@ import {
   setManagedEntryStatus,
   setManagedEntryUrgency,
   temporaryTaskSection,
+  taskShouldAppearInDailyWork,
+  taskWaitingTransitionsOnDate,
   shouldSendDailyLogReminder,
   shouldCreateCalendarNotes,
   subtaskBlockId,
@@ -102,10 +110,10 @@ describe("progress log", () => {
       const daily = buildDailyNote(new Date("2026-12-07T12:00:00"));
       assert.match(daily, /type: worktrace-daily/);
       assert.match(daily, /```worktrace-daily-actions/);
-      assert.match(daily, /## 今日重点/);
       assert.match(daily, /## 工作记录/);
-      assert.match(daily, /## 临时工作与协作/);
+      assert.match(daily, /\| ID \| 任务名称 \| 类型 \| 记录进展 \|/);
       assert.match(daily, /## 待跟进/);
+      assert.doesNotMatch(daily, /## 今日重点|## 临时工作与协作/);
 
       const week = getIsoWeek(new Date("2026-12-07T12:00:00"));
       const report = buildWeeklyReport(week, "- Finished the launch checklist");
@@ -143,6 +151,36 @@ describe("progress log", () => {
       assert.match(localized, /## 工作记录/);
       assert.match(localized, /## 临时工作与协作/);
       assert.match(localized, /## 待跟进/);
+      const normalized = normalizeDailySections(localized);
+      assert.equal((normalized.match(/^## 工作记录$/gm) ?? []).length, 1);
+      assert.equal((normalized.match(/^## 待跟进$/gm) ?? []).length, 1);
+      assert.doesNotMatch(normalized, /## 今日重点|## 临时工作与协作/);
+      assert.equal(normalizeDailySections(normalized), normalized);
+    });
+
+    it("merges legacy daily sections and routes waiting short-term entries to follow-up", () => {
+      const legacy = [
+        "## 今日重点",
+        "- Old focus item",
+        "",
+        "## 工作记录",
+        "- Existing work",
+        "",
+        "## 临时工作与协作",
+        "- Active short task <!-- worktrace-temp-status:in-progress -->",
+        "- Waiting short task <!-- worktrace-temp-status:waiting -->",
+        "",
+        "## 待跟进",
+        "- Existing follow-up",
+      ].join("\n");
+      const normalized = normalizeDailySections(legacy);
+      assert.equal((normalized.match(/^## 工作记录$/gm) ?? []).length, 1);
+      assert.equal((normalized.match(/^## 待跟进$/gm) ?? []).length, 1);
+      assert.match(normalized, /Old focus item/);
+      assert.match(normalized, /Existing work/);
+      assert.match(normalized, /Active short task/);
+      assert.doesNotMatch(normalized.slice(normalized.indexOf("## 工作记录"), normalized.indexOf("## 待跟进")), /Waiting short task/);
+      assert.match(normalized.slice(normalized.indexOf("## 待跟进")), /Waiting short task/);
 
       const note = [
         "## 工作记录",
@@ -166,12 +204,100 @@ describe("progress log", () => {
 
     it("does not duplicate daily entries when the same task is inserted twice", () => {
       const initial = buildDailyNote(new Date("2026-12-07T12:00:00"));
-      const marker = "<!-- worktrace-task:task-id:focus -->";
+      const marker = "<!-- worktrace-task:task-id:waiting -->";
       const entry = `- [[Tasks/task-id|Task]] ${marker}`;
-      const once = appendUniqueSectionEntry(initial, "## 今日重点", entry, marker);
-      const twice = appendUniqueSectionEntry(once, "## 今日重点", entry, marker);
-      assert.equal(extractSectionEntries(twice, "## 今日重点").length, 1);
-      assert.match(twice, /worktrace-task:task-id:focus -->\n\n## 工作记录/);
+      const once = appendUniqueSectionEntry(initial, "## 待跟进", entry, marker);
+      const twice = appendUniqueSectionEntry(once, "## 待跟进", entry, marker);
+      assert.equal(extractSectionEntries(twice, "## 待跟进").length, 1);
+    });
+
+    it("lists an in-progress task in the work table only once with a progress action", () => {
+      const item: WorkItem = {
+        id: "12345678-90ab-cdef-1234-567890abcdef",
+        taskKind: "temporary",
+        subtasks: [],
+        title: "Prepare release",
+        project: "",
+        dueDate: "2026-12-11",
+        urgency: "medium",
+        completed: false,
+        status: "in-progress",
+        statusHistory: [{ status: "in-progress", changedAt: "2026-12-11T01:00:00.000Z" }],
+        reminderList: "",
+        reminderCalendarIdentifier: "",
+        linkedToReminder: false,
+        filePath: "Tasks/临时任务/Prepare-release-12345678.md",
+      };
+      const initial = buildDailyNote(new Date("2026-12-11T12:00:00"));
+      const once = appendDailyWorkItem(initial, item);
+      const twice = appendDailyWorkItem(once, item);
+      assert.equal((twice.match(/worktrace-daily-task:12345678-90ab-cdef-1234-567890abcdef:work/g) ?? []).length, 1);
+      assert.match(twice, /\| 短期 \| <button[^>]+>记录进展<\/button>/);
+      assert.deepEqual(extractSectionEntries(twice, "## 工作记录"), [
+        "12345678 — Prepare release — 短期",
+      ]);
+    });
+
+    it("records each waiting transition once in the follow-up section", () => {
+      const item: WorkItem = {
+        id: "12345678-90ab-cdef-1234-567890abcdef",
+        taskKind: "long-term",
+        subtasks: [],
+        title: "Review plan",
+        project: "",
+        dueDate: "",
+        urgency: "medium",
+        completed: false,
+        status: "waiting",
+        statusHistory: [],
+        reminderList: "",
+        reminderCalendarIdentifier: "",
+        linkedToReminder: false,
+        filePath: "Tasks/长期任务/Review-plan-12345678.md",
+      };
+      const initial = buildDailyNote(new Date("2026-12-11T12:00:00"));
+      const changedAt = "2026-12-11T02:30:00.000Z";
+      const once = appendDailyFollowUp(initial, item, changedAt);
+      const twice = appendDailyFollowUp(once, item, changedAt);
+      assert.equal((twice.match(/worktrace-daily-task:12345678-90ab-cdef-1234-567890abcdef:waiting:/g) ?? []).length, 1);
+      assert.match(twice, /Review plan/);
+      assert.match(twice, /长期任务/);
+    });
+
+    it("automatically lists short-term creation but waits for a long-term status change", () => {
+      const base: WorkItem = {
+        id: "12345678-90ab-cdef-1234-567890abcdef",
+        taskKind: "long-term",
+        subtasks: [],
+        title: "Plan the release",
+        project: "",
+        dueDate: "",
+        urgency: "medium",
+        completed: false,
+        status: "in-progress",
+        statusHistory: [{ status: "in-progress", changedAt: "2026-12-11T04:00:00.000Z" }],
+        reminderList: "",
+        reminderCalendarIdentifier: "",
+        linkedToReminder: false,
+        filePath: "Tasks/长期任务/Plan-the-release-12345678.md",
+      };
+      assert.equal(taskShouldAppearInDailyWork(base, "2026-12-11"), false);
+      assert.equal(taskShouldAppearInDailyWork({ ...base, taskKind: "temporary" }, "2026-12-11"), true);
+      assert.equal(taskShouldAppearInDailyWork(base, "2026-12-12"), true);
+      assert.equal(taskShouldAppearInDailyWork({
+        ...base,
+        statusHistory: [
+          { status: "planned", changedAt: "2026-12-11T02:00:00.000Z" },
+          { status: "in-progress", changedAt: "2026-12-11T04:00:00.000Z" },
+        ],
+      }, "2026-12-11"), true);
+      assert.deepEqual(taskWaitingTransitionsOnDate({
+        ...base,
+        statusHistory: [
+          { status: "planned", changedAt: "2026-12-11T02:00:00.000Z" },
+          { status: "waiting", changedAt: "2026-12-11T04:00:00.000Z" },
+        ],
+      }, "2026-12-11").map((event) => event.status), ["waiting"]);
     });
 
     it("uses a readable task title in the filename and sanitizes path characters", () => {
@@ -184,6 +310,8 @@ describe("progress log", () => {
     it("uses medium urgency for legacy/invalid values and has labels for all three levels", () => {
       assert.equal(taskKindFolderName("long-term"), "长期任务");
       assert.equal(taskKindFolderName("temporary"), "临时任务");
+      assert.equal(taskKindLabel("long-term"), "长期任务");
+      assert.equal(taskKindLabel("temporary"), "短期任务");
       assert.equal(temporaryTaskDueDateMissing("temporary", ""), true);
       assert.equal(temporaryTaskDueDateMissing("temporary", "2026-12-11"), false);
       assert.equal(temporaryTaskDueDateMissing("long-term", ""), false);
@@ -339,6 +467,25 @@ describe("progress log", () => {
       const removed = removeDailyWorkProgress(updated, "abc123");
       assert.doesNotMatch(removed, /Updated work|worktrace-daily-entry:abc123/);
       assert.match(removed, /## Outcome/);
+    });
+
+    it("lists progress entries with their multiline details without including later sections", () => {
+      const task = [
+        "## Progress log",
+        "",
+        "- Created",
+        "- 2026-12-11 09:30 — Started",
+        "  First detail",
+        "  Second detail",
+        "  - Nested detail",
+        "",
+        "## Outcome",
+        "- Final result",
+      ].join("\n");
+      assert.deepEqual(listProgressEntries(task), [
+        "Created",
+        "2026-12-11 09:30 — Started\nFirst detail\nSecond detail\n- Nested detail",
+      ]);
     });
 
     it("updates temporary-task status across today's copies and tombstones deleted tasks", () => {
