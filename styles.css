@@ -198,6 +198,10 @@
   overflow-y: auto;
 }
 
+.worktrace-progress-log-heading {
+  display: none !important;
+}
+
 .worktrace-progress-history li {
   overflow-wrap: anywhere;
   white-space: pre-wrap;

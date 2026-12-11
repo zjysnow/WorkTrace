@@ -180,6 +180,16 @@ export default class WorkTracePlugin extends Plugin {
     this.registerMarkdownCodeBlockProcessor("worktrace-daily-actions", (_source, element, context) => {
       this.renderDailyActions(element, context.sourcePath);
     });
+    this.registerMarkdownPostProcessor((element, context) => {
+      if (context.frontmatter?.type !== "worktrace-daily") return;
+      for (const heading of Array.from(
+        element.querySelectorAll<HTMLElement>(".internal-embed h2"),
+      )) {
+        if (heading.textContent?.trim() === "Progress log") {
+          heading.addClass("worktrace-progress-log-heading");
+        }
+      }
+    });
     this.registerMarkdownCodeBlockProcessor("worktrace-weekly-actions", (_source, element, context) => {
       this.renderWeeklyActions(element, context.sourcePath);
     });
