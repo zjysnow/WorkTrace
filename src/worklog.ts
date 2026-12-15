@@ -523,6 +523,21 @@ export function shouldSendDailyLogReminder(now: Date, time: string, lastSentDate
   return now.getHours() > hour || (now.getHours() === hour && now.getMinutes() >= minute);
 }
 
+export function shouldRefreshWeeklySummary(
+  now: Date,
+  weekday: number,
+  time: string,
+  lastRefreshWeek: string,
+): boolean {
+  if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6 || !/^\d{2}:\d{2}$/.test(time)) return false;
+  const [hour, minute] = time.split(":").map(Number);
+  if (hour > 23 || minute > 59) return false;
+  const week = getIsoWeek(now);
+  if (week.key === lastRefreshWeek) return false;
+  const scheduledDate = new Date(`${addDays(week.start, (weekday + 6) % 7)}T${time}:00`);
+  return now.getTime() >= scheduledDate.getTime();
+}
+
 export function buildDailyNote(date: Date): string {
   const dateKey = localDateKey(date);
   const week = getIsoWeek(date);
@@ -530,8 +545,8 @@ export function buildDailyNote(date: Date): string {
   return `---\ntype: worktrace-daily\ndate: ${dateKey}\nweek: ${week.key}\n---\n\n# ${dateKey} ${weekday}\n\n\`\`\`worktrace-daily-actions\n\`\`\`\n\n## 工作记录\n\n## 待跟进\n\n`;
 }
 
-export function buildWeeklyReport(week: IsoWeek, previousWeekSummary: string): string {
-  return `---\ntype: worktrace-weekly-report\nweek: ${week.key}\nweekStart: ${week.start}\nweekEnd: ${week.end}\n---\n\n# 周报｜${week.key}（${week.start} – ${week.end}）\n\n\`\`\`worktrace-weekly-actions\n\`\`\`\n\n## 上周工作内容总结\n\n<!-- worktrace-weekly-summary:start -->\n${previousWeekSummary || "上周没有可汇总的日记或任务记录。"}\n<!-- worktrace-weekly-summary:end -->\n\n## 本周计划\n\n### 优先目标\n\n1. \n2. \n3. \n\n### 计划任务\n\n<!-- worktrace-weekly-tasks:start -->\n<!-- worktrace-weekly-tasks:end -->\n\n### 其他计划 / 跟进\n\n<!-- worktrace-weekly-plan:start -->\n<!-- worktrace-weekly-plan:end -->\n\n### 需要支持 / 风险\n\n\n`;
+export function buildWeeklyReport(week: IsoWeek, weeklySummary: string): string {
+  return `---\ntype: worktrace-weekly-report\nweek: ${week.key}\nweekStart: ${week.start}\nweekEnd: ${week.end}\n---\n\n# 周报｜${week.key}（${week.start} – ${week.end}）\n\n\`\`\`worktrace-weekly-actions\n\`\`\`\n\n## 本周计划\n\n### 优先目标\n\n1. \n2. \n3. \n\n### 计划任务\n\n<!-- worktrace-weekly-tasks:start -->\n<!-- worktrace-weekly-tasks:end -->\n\n### 其他计划 / 跟进\n\n<!-- worktrace-weekly-plan:start -->\n<!-- worktrace-weekly-plan:end -->\n\n### 需要支持 / 风险\n\n\n## 本周总结\n\n  <!-- worktrace-weekly-summary:start -->\n${weeklySummary || "本周暂无工作记录或任务进展。"}\n<!-- worktrace-weekly-summary:end -->\n\n`;
 }
 
 export function ensureActionCodeBlock(markdown: string, processor: string): string {
@@ -869,21 +884,22 @@ function statusDateKey(value: string): string {
 export function replaceWeeklySummary(markdown: string, summary: string): string {
   const startMarker = "<!-- worktrace-weekly-summary:start -->";
   const endMarker = "<!-- worktrace-weekly-summary:end -->";
-  const replacement = `${startMarker}\n${summary || "上周没有可汇总的日记或任务记录。"}\n${endMarker}`;
+  const replacement = `${startMarker}\n${summary || "本周暂无工作记录或任务进展。"}\n${endMarker}`;
   const start = markdown.indexOf(startMarker);
   const end = markdown.indexOf(endMarker, start + startMarker.length);
   if (start >= 0 && end >= 0) {
-    return `${markdown.slice(0, start)}${replacement}${markdown.slice(end + endMarker.length)}`;
+    return `${markdown.slice(0, start)}${replacement}${markdown.slice(end + endMarker.length)}`
+      .replace(/^## 上周工作内容总结\s*$/m, "## 本周总结");
   }
 
-  const summaryHeading = /^## 上周工作内容总结\s*$/m.exec(markdown);
+  const summaryHeading = /^## (?:上周工作内容总结|本周总结)\s*$/m.exec(markdown);
   const planHeading = /^## 本周计划\s*$/m.exec(markdown);
   if (!summaryHeading || summaryHeading.index === undefined) {
-    return `${markdown.trimEnd()}\n\n## 上周工作内容总结\n\n${replacement}\n`;
+    return `${markdown.trimEnd()}\n\n## 本周总结\n\n${replacement}\n`;
   }
   const contentStart = summaryHeading.index + summaryHeading[0].length;
   const endIndex = planHeading && planHeading.index > contentStart ? planHeading.index : markdown.length;
-  return `${markdown.slice(0, contentStart)}\n\n${replacement}\n\n${markdown.slice(endIndex).replace(/^\s*/, "")}`;
+  return `${markdown.slice(0, summaryHeading.index)}## 本周总结\n\n${replacement}\n\n${markdown.slice(endIndex).replace(/^\s*/, "")}`;
 }
 
 export function appendSectionEntry(markdown: string, heading: string, entry: string): string {
@@ -917,29 +933,40 @@ export function summarizePreviousWeek(
   items: WorkItem[],
   historyById: Map<string, StatusHistoryEntry[]>,
 ): string {
-  const previousStart = addDays(week.start, -7);
-  const previousEnd = addDays(week.start, -1);
+  const previousWeek = getIsoWeek(new Date(`${addDays(week.start, -7)}T12:00:00`));
+  return summarizeWeek(previousWeek, dailyEntries, items, historyById, "上周");
+}
+
+export function summarizeWeek(
+  week: IsoWeek,
+  dailyEntries: string[],
+  items: WorkItem[],
+  historyById: Map<string, StatusHistoryEntry[]>,
+  periodLabel = "本周",
+): string {
   const completed = items.filter((item) =>
     (historyById.get(item.id) ?? []).some((event) =>
       event.status === "completed" &&
-      event.changedAt.slice(0, 10) >= previousStart &&
-      event.changedAt.slice(0, 10) <= previousEnd
+      event.changedAt.slice(0, 10) >= week.start &&
+      event.changedAt.slice(0, 10) <= week.end
     )
   );
+  const completedIds = new Set(completed.map((item) => item.id));
   const progressed = items.filter((item) =>
+    !completedIds.has(item.id) &&
     (historyById.get(item.id) ?? []).some((event) =>
       (event.status === "in-progress" || event.status === "waiting") &&
-      event.changedAt.slice(0, 10) >= previousStart &&
-      event.changedAt.slice(0, 10) <= previousEnd
+      event.changedAt.slice(0, 10) >= week.start &&
+      event.changedAt.slice(0, 10) <= week.end
     )
   );
   const lines: string[] = [];
   if (completed.length > 0) {
-    lines.push("### 上周完成的任务");
+    lines.push(`### ${periodLabel}完成的任务`);
     lines.push(...completed.map((item) => `- ${summaryTaskLink(item)}`));
   }
   if (progressed.length > 0) {
-    lines.push("### 上周推进中的任务");
+    lines.push(`### ${periodLabel}推进中的任务`);
     lines.push(...progressed.map((item) =>
       `- ${summaryTaskLink(item)}（${item.status}）`
     ));
@@ -950,9 +977,10 @@ export function summarizePreviousWeek(
     ...extractSectionEntries(markdown, "## Work log"),
     ...extractSectionEntries(markdown, "## Unplanned work / collaboration"),
   ]);
-  if (notes.length > 0) {
-    lines.push("### 每日工作记录");
-    lines.push(...notes.map((line) => `- ${line}`));
+  const uniqueNotes = [...new Set(notes.map((note) => note.trim()).filter(Boolean))];
+  if (uniqueNotes.length > 0) {
+    lines.push(`### ${periodLabel}工作记录`);
+    lines.push(...uniqueNotes.map((line) => `- ${line}`));
   }
   return lines.join("\n");
 }

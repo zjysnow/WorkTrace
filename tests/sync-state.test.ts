@@ -59,10 +59,12 @@ import {
   upgradeDailyWorkTable,
   shouldSendDailyLogReminder,
   shouldCreateCalendarNotes,
+  shouldRefreshWeeklySummary,
   subtaskBlockId,
   replaceWeeklySummary,
   temporaryWorkCarryForward,
   summarizePreviousWeek,
+  summarizeWeek,
   taskFileName,
   upsertDailyWorkProgress,
   stripManagedEntryAnchors,
@@ -119,9 +121,8 @@ describe("progress log", () => {
 
       const week = getIsoWeek(new Date("2026-12-07T12:00:00"));
       const report = buildWeeklyReport(week, "- Finished the launch checklist");
-      assert.match(report, /## 上周工作内容总结/);
+      assert.match(report, /## 本周计划[\s\S]*## 本周总结/);
       assert.match(report, /Finished the launch checklist/);
-      assert.match(report, /## 本周计划/);
     });
 
     it("includes task-page action controls in new task notes", () => {
@@ -144,6 +145,25 @@ describe("progress log", () => {
       assert.match(refreshed, /Refreshed summary/);
       assert.doesNotMatch(refreshed, /Old summary/);
       assert.match(refreshed, /## 本周计划[\s\S]*### 优先目标/);
+      assert.match(refreshed, /## 本周总结/);
+    });
+
+    it("migrates the old summary heading without changing the saved weekly plan", () => {
+      const legacy = [
+        "## 上周工作内容总结",
+        "",
+        "<!-- worktrace-weekly-summary:start -->",
+        "Old summary",
+        "<!-- worktrace-weekly-summary:end -->",
+        "",
+        "## 本周计划",
+        "",
+        "Keep this plan",
+      ].join("\n");
+      const migrated = replaceWeeklySummary(legacy, "Current week recap");
+      assert.match(migrated, /## 本周总结/);
+      assert.doesNotMatch(migrated, /上周工作内容总结|Old summary/);
+      assert.match(migrated, /## 本周计划[\s\S]*Keep this plan/);
     });
 
     it("localizes legacy daily headings and lists/deletes only WorkTrace-added entries", () => {
@@ -926,6 +946,19 @@ describe("progress log", () => {
       assert.equal(shouldCreateCalendarNotes(new Date(2026, 11, 11, 9, 0), "25:00"), false);
     });
 
+    it("refreshes the weekly summary once the configured local time has passed", () => {
+      const before = new Date(2026, 11, 11, 16, 59);
+      const after = new Date(2026, 11, 11, 17, 0);
+      const nextDay = new Date(2026, 11, 12, 17, 0);
+      assert.equal(shouldRefreshWeeklySummary(before, 5, "17:00", ""), false);
+      assert.equal(shouldRefreshWeeklySummary(after, 5, "17:00", ""), true);
+      assert.equal(shouldRefreshWeeklySummary(after, 6, "17:00", ""), false);
+      assert.equal(shouldRefreshWeeklySummary(nextDay, 5, "17:00", ""), true);
+      assert.equal(shouldRefreshWeeklySummary(nextDay, 5, "17:00", "2026-W50"), false);
+      assert.equal(shouldRefreshWeeklySummary(after, 8, "17:00", ""), false);
+      assert.equal(shouldRefreshWeeklySummary(after, 5, "25:00", ""), false);
+    });
+
     it("extracts work sections and creates a deterministic previous-week summary", () => {
       const daily = [
         "## Work log\n\n- Reviewed the design\n\n## Follow-up\n\n- Ask for approval",
@@ -967,6 +1000,39 @@ describe("progress log", () => {
       );
       assert.match(summary, /Ship release/);
       assert.match(summary, /上周完成的任务/);
+    });
+
+    it("summarizes this week's work and deduplicates repeated daily notes", () => {
+      const week = getIsoWeek(new Date("2026-12-07T12:00:00"));
+      const item = {
+        id: "task-2",
+        taskKind: "long-term" as const,
+        title: "Ship release",
+        project: "Project A",
+        dueDate: "",
+        urgency: "medium" as const,
+        completed: true,
+        status: "completed" as const,
+        subtasks: [],
+        statusHistory: [{
+          status: "completed" as const,
+          changedAt: new Date(2026, 11, 9, 11, 0).toISOString(),
+        }],
+        reminderList: "",
+        reminderCalendarIdentifier: "",
+        linkedToReminder: false,
+        filePath: "Tasks/task-2.md",
+      };
+      const summary = summarizeWeek(
+        week,
+        ["## 工作记录\n\n- Reviewed the design", "## 工作记录\n\n- Reviewed the design"],
+        [item],
+        new Map([[item.id, item.statusHistory]]),
+      );
+      assert.match(summary, /本周完成的任务/);
+      assert.match(summary, /本周工作记录/);
+      assert.equal((summary.match(/Reviewed the design/g) ?? []).length, 1);
+      assert.doesNotMatch(summary, /每日工作记录/);
     });
   });
 

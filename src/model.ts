@@ -138,6 +138,9 @@ export interface WorkTraceSettings {
   dailyLogReminderTime: string;
   useSystemNotifications: boolean;
   lastDailyReminderDate: string;
+  weeklySummaryRefreshDay: number;
+  weeklySummaryRefreshTime: string;
+  lastWeeklySummaryRefreshWeek: string;
 }
 
 export const DEFAULT_SETTINGS: WorkTraceSettings = {
@@ -153,6 +156,9 @@ export const DEFAULT_SETTINGS: WorkTraceSettings = {
   dailyLogReminderTime: "17:00",
   useSystemNotifications: false,
   lastDailyReminderDate: "",
+  weeklySummaryRefreshDay: 5,
+  weeklySummaryRefreshTime: "17:00",
+  lastWeeklySummaryRefreshWeek: "",
 };
 
 export interface CompletionSyncDecision {

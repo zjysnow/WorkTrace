@@ -90,13 +90,14 @@ import {
   setManagedEntryStatus,
   stripManagedEntryAnchors,
   shouldCreateCalendarNotes,
+  shouldRefreshWeeklySummary,
   shouldSendDailyLogReminder,
   setManagedEntryUrgency,
   taskShouldAppearInDailyWork,
   taskWaitingTransitionsOnDate,
   subtaskBlockId,
   taskFileName,
-  summarizePreviousWeek,
+  summarizeWeek,
   upsertDailyWorkProgress,
 } from "./worklog";
 
@@ -104,6 +105,7 @@ export default class WorkTracePlugin extends Plugin {
   settings: WorkTraceSettings = DEFAULT_SETTINGS;
   private syncInProgress = false;
   private helperUpdateInProgress = false;
+  private weeklySummaryRefreshInProgress = false;
   private readonly observedDailyPreviews = new WeakSet<HTMLElement>();
   private syncInterval: number | undefined;
 
@@ -276,6 +278,7 @@ export default class WorkTracePlugin extends Plugin {
         .then(() => this.migrateTaskFileNames())
         .then(() => this.migrateLegacySubtasks())
         .then(() => this.ensureCalendarNotes())
+        .then(() => this.checkWeeklySummaryRefresh())
         .then(() => {
           if (existsSync(this.bridgeExecutablePath)) return this.syncReminders(false);
         })
@@ -285,8 +288,10 @@ export default class WorkTracePlugin extends Plugin {
       );
     });
     this.registerInterval(window.setInterval(() => {
-      void this.ensureCalendarNotes().catch((error: unknown) =>
-        this.reportError("Could not create scheduled work notes", error),
+      void this.ensureCalendarNotes()
+        .then(() => this.checkWeeklySummaryRefresh())
+        .catch((error: unknown) =>
+          this.reportError("Could not prepare scheduled work notes and summary", error),
       );
       void this.checkDailyLogReminder().catch((error: unknown) =>
         this.reportError("Could not check the daily log reminder", error),
@@ -1492,7 +1497,7 @@ export default class WorkTracePlugin extends Plugin {
 
   private renderWeeklyActions(element: HTMLElement, sourcePath: string): void {
     element.addClass("worktrace-document-actions");
-    const refreshSummary = element.createEl("button", { text: "刷新上周总结" });
+    const refreshSummary = element.createEl("button", { text: "刷新本周总结" });
     refreshSummary.addEventListener("click", () => {
       void this.refreshWeeklySummary(sourcePath).catch((error: unknown) =>
         this.reportError("Could not refresh the weekly summary", error),
@@ -1714,15 +1719,50 @@ export default class WorkTracePlugin extends Plugin {
   }
 
   private async refreshWeeklySummary(filePath: string): Promise<void> {
+    await this.updateWeeklySummary(filePath, new Date(), true, false);
+  }
+
+  private async updateWeeklySummary(
+    filePath: string,
+    refreshedAt: Date,
+    showNotice: boolean,
+    markScheduledRefresh: boolean,
+  ): Promise<void> {
     const file = this.app.vault.getAbstractFileByPath(filePath);
     if (!(file instanceof TFile)) throw new Error(`Weekly report not found: ${filePath}`);
     const frontmatter = this.readFrontmatter(await this.app.vault.read(file));
     const weekStart = this.stringValue(frontmatter.weekStart);
     if (!weekStart) throw new Error("Weekly report is missing its weekStart metadata.");
     const week = getIsoWeek(new Date(`${weekStart}T12:00:00`));
-    const summary = await this.collectPreviousWeekSummary(week);
+    const summary = await this.collectWeeklySummary(week);
     await this.app.vault.process(file, (contents) => replaceWeeklySummary(contents, summary));
-    new Notice("Updated the previous-week summary. The weekly plan was left unchanged.");
+    if (markScheduledRefresh && week.key === getIsoWeek(refreshedAt).key) {
+      this.settings.lastWeeklySummaryRefreshWeek = week.key;
+      await this.saveData(this.settings);
+    }
+    if (showNotice) new Notice("已更新本周总结；本周计划未更改。");
+  }
+
+  private async checkWeeklySummaryRefresh(now = new Date()): Promise<void> {
+    if (
+      this.weeklySummaryRefreshInProgress ||
+      !shouldRefreshWeeklySummary(
+        now,
+        this.settings.weeklySummaryRefreshDay,
+        this.settings.weeklySummaryRefreshTime,
+        this.settings.lastWeeklySummaryRefreshWeek,
+      )
+    ) return;
+    const week = getIsoWeek(now);
+    const path = normalizePath(`${this.settings.weeksFolder.trim()}/${week.key}/周报.md`);
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile)) return;
+    this.weeklySummaryRefreshInProgress = true;
+    try {
+      await this.updateWeeklySummary(path, now, false, true);
+    } finally {
+      this.weeklySummaryRefreshInProgress = false;
+    }
   }
 
   private async ensureCalendarNotes(date = new Date(), force = false): Promise<void> {
@@ -1735,7 +1775,7 @@ export default class WorkTracePlugin extends Plugin {
     const reportPath = normalizePath(`${weekFolder}/周报.md`);
     let reportFile = this.app.vault.getAbstractFileByPath(reportPath);
     if (!(reportFile instanceof TFile)) {
-      const summary = await this.collectPreviousWeekSummary(week);
+      const summary = await this.collectWeeklySummary(week);
       reportFile = await this.app.vault.create(reportPath, buildWeeklyReport(week, summary));
     } else {
       const report = await this.app.vault.read(reportFile);
@@ -1809,14 +1849,12 @@ export default class WorkTracePlugin extends Plugin {
     });
   }
 
-  private async collectPreviousWeekSummary(week: ReturnType<typeof getIsoWeek>): Promise<string> {
+  private async collectWeeklySummary(week: ReturnType<typeof getIsoWeek>): Promise<string> {
     const weeksFolder = normalizePath(this.settings.weeksFolder.trim());
-    const previousStart = addDays(week.start, -7);
-    const previousWeek = getIsoWeek(new Date(`${previousStart}T12:00:00`));
     const dailyEntries: string[] = [];
     for (let offset = 0; offset < 7; offset += 1) {
-      const date = addDays(previousStart, offset);
-      const path = normalizePath(`${weeksFolder}/${previousWeek.key}/${date}.md`);
+      const date = addDays(week.start, offset);
+      const path = normalizePath(`${weeksFolder}/${week.key}/${date}.md`);
       const file = this.app.vault.getAbstractFileByPath(path);
       if (file instanceof TFile) dailyEntries.push(await this.app.vault.read(file));
     }
@@ -1841,7 +1879,7 @@ export default class WorkTracePlugin extends Plugin {
         filePath: parent.filePath,
       })),
     ]);
-    return summarizePreviousWeek(
+    return summarizeWeek(
       week,
       dailyEntries,
       items,
@@ -2286,6 +2324,38 @@ class WorkTraceSettingTab extends PluginSettingTab {
           const [hour, minute] = value.split(":").map(Number);
           if (hour > 23 || minute > 59) return;
           this.plugin.settings.calendarNoteCreationTime = value;
+          await this.plugin.saveSettings();
+        });
+      });
+
+    new Setting(containerEl)
+      .setName("Weekly summary refresh schedule")
+      .setDesc("Refresh this week's summary once a week at the selected local day and time while Obsidian is open. Missed refreshes are caught up the next time Obsidian runs.")
+      .addDropdown((dropdown) => {
+        const weekdays = [
+          ["1", "Monday"],
+          ["2", "Tuesday"],
+          ["3", "Wednesday"],
+          ["4", "Thursday"],
+          ["5", "Friday"],
+          ["6", "Saturday"],
+          ["0", "Sunday"],
+        ];
+        for (const [value, label] of weekdays) dropdown.addOption(value, label);
+        dropdown.setValue(String(this.plugin.settings.weeklySummaryRefreshDay)).onChange(async (value) => {
+          const weekday = Number(value);
+          if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) return;
+          this.plugin.settings.weeklySummaryRefreshDay = weekday;
+          await this.plugin.saveSettings();
+        });
+      })
+      .addText((text) => {
+        text.inputEl.type = "time";
+        text.setValue(this.plugin.settings.weeklySummaryRefreshTime).onChange(async (value) => {
+          if (!/^\d{2}:\d{2}$/.test(value)) return;
+          const [hour, minute] = value.split(":").map(Number);
+          if (hour > 23 || minute > 59) return;
+          this.plugin.settings.weeklySummaryRefreshTime = value;
           await this.plugin.saveSettings();
         });
       });
