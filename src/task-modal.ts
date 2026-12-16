@@ -31,6 +31,7 @@ export class TaskModal extends Modal {
     app: App,
     private readonly initial: TaskInput | undefined,
     private readonly onSubmit: (input: TaskInput) => void,
+    private readonly projectSuggestions: string[] = [],
     defaultStatus: WorkItemStatus = "planned",
     defaultTaskKind: TaskKind = "long-term",
   ) {
@@ -107,9 +108,16 @@ export class TaskModal extends Modal {
 
     new Setting(contentEl)
       .setName("Project")
-      .addText((text) =>
-        text.setPlaceholder("Optional project or area").setValue(this.project).onChange((value) => (this.project = value)),
-      );
+      .addText((text) => {
+        const optionsId = `worktrace-project-options-${crypto.randomUUID()}`;
+        text.setPlaceholder("Optional project or area").setValue(this.project);
+        text.inputEl.setAttribute("list", optionsId);
+        text.onChange((value) => (this.project = value));
+        const options = contentEl.createEl("datalist", { attr: { id: optionsId } });
+        for (const project of this.projectSuggestions) {
+          options.createEl("option", { attr: { value: project } });
+        }
+      });
 
     dueDateSetting = new Setting(contentEl)
       .setName(this.taskKind === "temporary" ? "最晚完成日期" : "Due date")

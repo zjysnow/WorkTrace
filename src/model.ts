@@ -128,6 +128,7 @@ export interface BridgeResponse {
 export interface WorkTraceSettings {
   tasksFolder: string;
   weeksFolder: string;
+  projectNames: string[];
   selectedReminderCalendarIdentifier: string;
   selectedReminderListName: string;
   selectedReminderSourceName: string;
@@ -146,6 +147,7 @@ export interface WorkTraceSettings {
 export const DEFAULT_SETTINGS: WorkTraceSettings = {
   tasksFolder: "Tasks",
   weeksFolder: "Weeks",
+  projectNames: [],
   selectedReminderCalendarIdentifier: "",
   selectedReminderListName: "",
   selectedReminderSourceName: "",
@@ -163,6 +165,17 @@ export const DEFAULT_SETTINGS: WorkTraceSettings = {
 
 export interface CompletionSyncDecision {
   action: "none" | "to-obsidian" | "to-reminders" | "conflict";
+}
+
+export function normalizeProjectNames(names: string[]): string[] {
+  const seen = new Set<string>();
+  return names.flatMap((name) => {
+    const trimmed = name.trim();
+    const key = trimmed.toLocaleLowerCase();
+    if (!trimmed || seen.has(key)) return [];
+    seen.add(key);
+    return [trimmed];
+  });
 }
 
 export function decideCompletionSync(

@@ -14,6 +14,7 @@ import {
   taskUrgencyIcon,
   taskUrgencyLabel,
   taskUrgencyValue,
+  normalizeProjectNames,
 } from "../src/model";
 import type { WorkItem } from "../src/model";
 import { bridgeExecutableInAppBundle, resolveBridgeExecutable } from "../src/bridge-path";
@@ -71,6 +72,10 @@ import {
 } from "../src/worklog";
 
 describe("completion synchronization", () => {
+  it("normalizes project names by trimming and ignoring case-insensitive duplicates", () => {
+    assert.deepEqual(normalizeProjectNames([" DPU ", "NPU", "dpu", "", "NPU "]), ["DPU", "NPU"]);
+  });
+
   it("pushes a local completion change when Reminders still has the sync baseline", () => {
     assert.deepEqual(decideCompletionSync(true, false, false), { action: "to-reminders" });
   });

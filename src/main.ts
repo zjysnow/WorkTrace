@@ -22,6 +22,7 @@ import {
   getTaskMarkdown,
   isWorkItemStatus,
   listProgressEntries,
+  normalizeProjectNames,
   subtaskProgressEntries,
   taskKindFolderName,
   taskCanCreateReminder,
@@ -40,6 +41,8 @@ import {
   type TaskUrgency,
   type WorkTraceSettings,
 } from "./model";
+import { ProjectManagerModal } from "./project-modal";
+import type { ProjectChanges } from "./project-modal";
 import { EventKitBridge } from "./bridge";
 import {
   extractTaskReferences,
@@ -513,7 +516,7 @@ export default class WorkTracePlugin extends Plugin {
       void this.createItem(input)
         .then(() => onFinished?.())
         .catch((error: unknown) => this.reportError("Could not create work item", error));
-    }, defaultStatus, defaultTaskKind).open();
+    }, this.settings.projectNames, defaultStatus, defaultTaskKind).open();
   }
 
   private openEditModal(item: WorkItem, onFinished?: () => void): void {
@@ -521,7 +524,39 @@ export default class WorkTracePlugin extends Plugin {
       void this.updateItem(item, input)
         .then(() => onFinished?.())
         .catch((error: unknown) => this.reportError("Could not update work item", error));
-    }).open();
+    }, this.settings.projectNames).open();
+  }
+
+  async openProjectManager(): Promise<void> {
+    const items = await this.loadItems();
+    const projects = normalizeProjectNames([
+      ...this.settings.projectNames,
+      ...items.map((item) => item.project),
+    ]);
+    new ProjectManagerModal(this.app, projects, (changes) => this.saveProjectChanges(changes)).open();
+  }
+
+  private async saveProjectChanges(changes: ProjectChanges): Promise<void> {
+    const renamed = new Map(changes.renamed);
+    const removed = new Set(changes.removed);
+    for (const item of await this.loadItems()) {
+      const renamedProject = renamed.get(item.project);
+      const nextProject = renamedProject ?? (removed.has(item.project) ? "" : item.project);
+      if (nextProject === item.project) continue;
+      await this.updateFrontmatter(item.filePath, (frontmatter) => {
+        frontmatter.project = nextProject;
+      });
+    }
+    this.settings.projectNames = changes.projects;
+    await this.saveSettings();
+    await this.refreshBoard();
+  }
+
+  private async rememberProject(project: string): Promise<void> {
+    const projects = normalizeProjectNames([...this.settings.projectNames, project]);
+    if (projects.length === this.settings.projectNames.length) return;
+    this.settings.projectNames = projects;
+    await this.saveSettings();
   }
 
   private openSubtaskManager(parent: WorkItem): void {
@@ -768,6 +803,7 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.createdAt = new Date().toISOString();
       frontmatter.updatedAt = new Date().toISOString();
     });
+    await this.rememberProject(input.project);
     new Notice("Work item created in Obsidian.");
     if (input.taskKind === "temporary") {
       await this.ensureCalendarNotes(new Date(), true);
@@ -809,6 +845,7 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.completed = status === "completed";
       frontmatter.updatedAt = new Date().toISOString();
     });
+    await this.rememberProject(input.project);
     const file = this.app.vault.getAbstractFileByPath(item.filePath);
     if (file instanceof TFile) {
       await this.app.vault.process(file, (contents) =>
@@ -2214,6 +2251,19 @@ class WorkTraceSettingTab extends PluginSettingTab {
           this.plugin.settings.tasksFolder = value.trim() || DEFAULT_SETTINGS.tasksFolder;
           await this.plugin.saveSettings();
         }),
+      );
+
+    new Setting(containerEl)
+      .setName("Projects")
+      .setDesc("Manage project names and their task assignments. New project names entered on tasks are added automatically.")
+      .addButton((button) =>
+        button
+          .setButtonText("Manage projects")
+          .onClick(() => {
+            void this.plugin.openProjectManager().catch((error: unknown) =>
+              new Notice(`Could not open project manager: ${error instanceof Error ? error.message : String(error)}`, 10_000),
+            );
+          }),
       );
 
     new Setting(containerEl)
