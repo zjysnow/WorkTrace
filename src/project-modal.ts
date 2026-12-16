@@ -41,21 +41,22 @@ export class ProjectManagerModal extends Modal {
     this.listEl = contentEl.createDiv();
     this.renderProjects();
 
-    new Setting(contentEl)
-      .setName("New project")
-      .addText((text) => {
-        text.setPlaceholder("Project name").onChange((value) => {
-          this.newProjectName = value;
-        });
-        this.newProjectInput = text.inputEl;
-        text.inputEl.addEventListener("keydown", (event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            this.addProject();
-          }
-        });
-      })
-      .addButton((button) => button.setButtonText("Add").onClick(() => this.addProject()));
+    const addRow = contentEl.createDiv({ cls: "worktrace-project-row" });
+    this.newProjectInput = addRow.createEl("input", {
+      type: "text",
+      placeholder: "Project name",
+      attr: { "aria-label": "New project name" },
+    });
+    this.newProjectInput.addEventListener("input", () => {
+      this.newProjectName = this.newProjectInput.value;
+    });
+    this.newProjectInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        this.addProject();
+      }
+    });
+    addRow.createEl("button", { text: "Add" }).addEventListener("click", () => this.addProject());
 
     new Setting(contentEl)
       .addButton((button) =>
@@ -74,20 +75,19 @@ export class ProjectManagerModal extends Modal {
       return;
     }
     for (const [index, row] of this.rows.entries()) {
-      new Setting(this.listEl)
-        .setName(row.originalName ?? "New project")
-        .addText((text) => text.setValue(row.name).onChange((value) => {
-          row.name = value;
-        }))
-        .addButton((button) =>
-          button
-            .setButtonText("Remove")
-            .setWarning()
-            .onClick(() => {
-              this.rows.splice(index, 1);
-              this.renderProjects();
-            }),
-        );
+      const rowEl = this.listEl.createDiv({ cls: "worktrace-project-row" });
+      const input = rowEl.createEl("input", {
+        type: "text",
+        attr: { "aria-label": `Project name: ${row.originalName ?? "new project"}` },
+      });
+      input.value = row.name;
+      input.addEventListener("input", () => {
+        row.name = input.value;
+      });
+      rowEl.createEl("button", { text: "Remove", cls: "mod-warning" }).addEventListener("click", () => {
+        this.rows.splice(index, 1);
+        this.renderProjects();
+      });
     }
   }
 
