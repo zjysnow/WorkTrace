@@ -273,6 +273,9 @@ export default class WorkTracePlugin extends Plugin {
       () => normalizePath(this.settings.weeksFolder.trim()),
       () => this.loadTaskLinkSuggestions(),
     ));
+    this.registerDomEvent(window, "focus", () => {
+      void this.syncReminders(false);
+    });
     this.configureSyncTimer();
     this.app.workspace.onLayoutReady(() => {
       void this.ensureTaskOverview()
