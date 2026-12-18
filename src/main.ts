@@ -777,7 +777,7 @@ export default class WorkTracePlugin extends Plugin {
     },
   ): Promise<string> {
     if (temporaryTaskDueDateMissing(input.taskKind, input.dueDate)) {
-      throw new Error("Short-term tasks require a due date.");
+      throw new Error("限期任务需要设置最晚完成日期。");
     }
     const status = input.taskKind === "temporary" ? "in-progress" : input.status;
     const folder = this.taskFolder(input.taskKind);
@@ -828,7 +828,7 @@ export default class WorkTracePlugin extends Plugin {
     },
   ): Promise<void> {
     if (temporaryTaskDueDateMissing(input.taskKind, input.dueDate)) {
-      throw new Error("Short-term tasks require a due date.");
+      throw new Error("限期任务需要设置最晚完成日期。");
     }
     const status = input.taskKind === "temporary" ? "in-progress" : input.status;
     const statusChanged = item.status !== status;
@@ -933,12 +933,22 @@ export default class WorkTracePlugin extends Plugin {
     const root = normalizePath(this.settings.tasksFolder.trim());
     if (!root) throw new Error("Set a task folder in WorkTrace settings.");
     await this.ensureFolder(this.taskFolder("long-term"));
+    const legacyTemporaryFolder = normalizePath(`${root}/临时任务`);
+    const legacyTemporary = this.app.vault.getAbstractFileByPath(legacyTemporaryFolder);
+    if (legacyTemporary instanceof TFolder) {
+      await this.migrateLegacyFolder(legacyTemporaryFolder, this.taskFolder("temporary"));
+      const remainingLegacyFolder = this.app.vault.getAbstractFileByPath(legacyTemporaryFolder);
+      if (remainingLegacyFolder instanceof TFolder) {
+        await this.removeEmptyFolders(remainingLegacyFolder);
+      }
+    }
     await this.ensureFolder(this.taskFolder("temporary"));
 
     const overviewPath = normalizePath(`${root}/任务总览.md`);
     const legacyFiles = this.app.vault.getMarkdownFiles().filter((file) =>
       file.path.startsWith(`${root}/`) &&
       !file.path.startsWith(`${root}/长期任务/`) &&
+      !file.path.startsWith(`${root}/限期任务/`) &&
       !file.path.startsWith(`${root}/临时任务/`) &&
       !file.path.startsWith(`${root}/.archive/`) &&
       file.path !== overviewPath
@@ -954,13 +964,17 @@ export default class WorkTracePlugin extends Plugin {
     }
 
     for (const file of this.app.vault.getMarkdownFiles()) {
-      if (!file.path.startsWith(`${root}/长期任务/`) && !file.path.startsWith(`${root}/临时任务/`)) continue;
+      if (
+        !file.path.startsWith(`${root}/长期任务/`) &&
+        !file.path.startsWith(`${root}/限期任务/`) &&
+        !file.path.startsWith(`${root}/临时任务/`)
+      ) continue;
       if (file.path.startsWith(`${root}/.archive/`)) continue;
       const frontmatter = this.readFrontmatter(await this.app.vault.read(file));
       const id = this.stringValue(frontmatter.worktraceId);
       const title = this.stringValue(frontmatter.title);
       if (!id || !title || this.stringValue(frontmatter.parentTaskId)) continue;
-      const kind = file.path.startsWith(`${root}/临时任务/`) ? "temporary" : "long-term";
+      const kind = file.path.startsWith(`${root}/长期任务/`) ? "long-term" : "temporary";
       if (frontmatter.taskKind !== kind) {
         await this.updateFrontmatter(file.path, (properties) => {
           properties.taskKind = kind;
@@ -1013,7 +1027,7 @@ export default class WorkTracePlugin extends Plugin {
       if (!title) continue;
       const filePath = normalizePath(`${folder}/${taskFileName(title, id)}`);
       if (this.app.vault.getAbstractFileByPath(filePath)) {
-        new Notice(`Could not import short-term work “${title}”: ${filePath} already exists.`, 10_000);
+        new Notice(`Could not import deadline-bound work “${title}”: ${filePath} already exists.`, 10_000);
         continue;
       }
       const importedStatus = entry.status ?? "in-progress";
@@ -1082,17 +1096,14 @@ export default class WorkTracePlugin extends Plugin {
     const path = normalizePath(`${folder}/任务总览.md`);
     const existing = this.app.vault.getAbstractFileByPath(path);
     if (existing instanceof TFile) {
-      await this.app.vault.process(existing, (contents) =>
-        contents.replace(
-          "通过下方两个任务表格分别管理长期任务与临时任务；临时任务需要设置最晚完成日期，并同步到 Apple 提醒事项。",
-          "通过下方两个任务表格分别管理长期任务与短期任务；短期任务需要设置最晚完成日期，并同步到 Apple 提醒事项。",
-        ),
-      );
+    await this.app.vault.process(existing, (contents) => contents
+      .replaceAll("长期任务与临时任务；临时任务", "长期任务与限期任务；限期任务")
+      .replaceAll("长期任务与短期任务；短期任务", "长期任务与限期任务；限期任务"));
       return existing;
     }
     return this.app.vault.create(
       path,
-      `# WorkTrace 任务总览\n\n通过下方两个任务表格分别管理长期任务与短期任务；短期任务需要设置最晚完成日期，并同步到 Apple 提醒事项。\n\n\`\`\`worktrace-tasks\n\`\`\`\n`,
+    `# WorkTrace 任务总览\n\n通过下方两个任务表格分别管理长期任务与限期任务；限期任务需要设置最晚完成日期，并同步到 Apple 提醒事项。\n\n\`\`\`worktrace-tasks\n\`\`\`\n`,
     );
   }
 
@@ -1245,7 +1256,7 @@ export default class WorkTracePlugin extends Plugin {
     createLongTerm.addEventListener("click", () =>
       this.openCreateModal(refreshDashboard, "planned", "long-term"),
     );
-    const createTemporary = headerActions.createEl("button", { text: "新增短期任务" });
+    const createTemporary = headerActions.createEl("button", { text: "新增限期任务" });
     createTemporary.addEventListener("click", () =>
       this.openCreateModal(refreshDashboard, "in-progress", "temporary"),
     );
@@ -1264,7 +1275,7 @@ export default class WorkTracePlugin extends Plugin {
     );
     const temporarySection = element.createDiv({ cls: "worktrace-dashboard-section" });
     const temporaryItems = items.filter((item) => item.taskKind === "temporary");
-    temporarySection.createEl("h3", { text: `短期任务 (${temporaryItems.length})` });
+    temporarySection.createEl("h3", { text: `限期任务 (${temporaryItems.length})` });
     this.renderTaskDashboardItems(
       temporarySection,
       temporaryItems,
@@ -1377,7 +1388,7 @@ export default class WorkTracePlugin extends Plugin {
     newLongTermTask.addEventListener("click", () =>
       this.openCreateModal(undefined, "planned", "long-term"),
     );
-    const newShortTermTask = element.createEl("button", { text: "新增短期任务" });
+    const newShortTermTask = element.createEl("button", { text: "新增限期任务" });
     newShortTermTask.addEventListener("click", () =>
       this.openCreateModal(undefined, "in-progress", "temporary"),
     );
@@ -1519,7 +1530,7 @@ export default class WorkTracePlugin extends Plugin {
     const date = this.stringValue(dateProperties.date) || dailyFile.basename;
     const progress = `${date} — ${title}${content.trim() ? `\n${content.trim()}` : ""}`;
     const taskFile = this.app.vault.getAbstractFileByPath(task.filePath);
-    if (!(taskFile instanceof TFile)) throw new Error(`Short-term task note not found: ${task.filePath}`);
+    if (!(taskFile instanceof TFile)) throw new Error(`Deadline-bound task note not found: ${task.filePath}`);
     let changed = false;
     await this.app.vault.process(taskFile, (contents) => {
       const updated = remove
@@ -1599,7 +1610,7 @@ export default class WorkTracePlugin extends Plugin {
     let taskId: string = entryId;
     if (heading === "## 临时工作与协作") {
       if (!title || !status || !urgency || !dueDate) {
-        throw new Error("Short-term task title, status, urgency, and due date are required.");
+        throw new Error("限期任务必须设置标题、状态、紧急度和最晚完成日期。");
       }
       taskId = await this.createItem({
         title: title.trim(),
@@ -2248,7 +2259,7 @@ class WorkTraceSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Task notes folder")
-      .setDesc("Root folder. WorkTrace stores short-term notes in the existing 临时任务 subfolder for compatibility.")
+      .setDesc("Root folder. Existing notes in the 临时任务 subfolder are migrated to 限期任务.")
       .addText((text) =>
         text.setPlaceholder("Tasks").setValue(this.plugin.settings.tasksFolder).onChange(async (value) => {
           this.plugin.settings.tasksFolder = value.trim() || DEFAULT_SETTINGS.tasksFolder;

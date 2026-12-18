@@ -185,7 +185,7 @@ describe("progress log", () => {
       assert.equal(normalizeDailySections(normalized), normalized);
     });
 
-    it("merges legacy daily sections and routes waiting short-term entries to follow-up", () => {
+    it("merges legacy daily sections and routes waiting deadline-bound entries to follow-up", () => {
       const legacy = [
         "## 今日重点",
         "- Old focus item",
@@ -253,19 +253,19 @@ describe("progress log", () => {
         reminderList: "",
         reminderCalendarIdentifier: "",
         linkedToReminder: false,
-        filePath: "Tasks/临时任务/Prepare-release-12345678.md",
+        filePath: "Tasks/限期任务/Prepare-release-12345678.md",
       };
       const initial = buildDailyNote(new Date("2026-12-11T12:00:00"));
       const once = appendDailyWorkItem(initial, item);
       const twice = appendDailyWorkItem(once, item);
       assert.equal((twice.match(/worktrace-daily-task:12345678-90ab-cdef-1234-567890abcdef:work/g) ?? []).length, 1);
-      assert.match(twice, /> \[!worktrace-task\]- \[\[Tasks\/临时任务\/Prepare-release-12345678\|Prepare release\]\]（短期任务）/);
+      assert.match(twice, /> \[!worktrace-task\]- \[\[Tasks\/限期任务\/Prepare-release-12345678\|Prepare release\]\]（限期任务）/);
       assert.match(twice, /> #### 任务日志/);
-      assert.match(twice, /!?\[\[Tasks\/临时任务\/Prepare-release-12345678#Progress log\]\]/);
-      assert.match(twice, /> #### 任务日志 <button class="worktrace-daily-progress" data-task-id="12345678-90ab-cdef-1234-567890abcdef">记录进展<\/button>\n> !\[\[Tasks\/临时任务\/Prepare-release-12345678#Progress log\]\]/);
+      assert.match(twice, /!?\[\[Tasks\/限期任务\/Prepare-release-12345678#Progress log\]\]/);
+      assert.match(twice, /> #### 任务日志 <button class="worktrace-daily-progress" data-task-id="12345678-90ab-cdef-1234-567890abcdef">记录进展<\/button>\n> !\[\[Tasks\/限期任务\/Prepare-release-12345678#Progress log\]\]/);
       assert.doesNotMatch(twice, /\| ID \|/);
       assert.deepEqual(extractSectionEntries(twice, "## 工作记录"), [
-        "Prepare release（短期任务）",
+        "Prepare release（限期任务）",
       ]);
 
       const oldTable = [
@@ -273,8 +273,8 @@ describe("progress log", () => {
         "",
         "| ID | 任务名称 | 类型 | 记录进展 |",
         "| --- | --- | --- | --- |",
-        `| [[Tasks/临时任务/Prepare-release-12345678|12345678]] | [[Tasks/临时任务/Prepare-release-12345678|Prepare release]] | 短期 | <button>记录进展</button> <!-- worktrace-daily-task:${item.id}:work --> |`,
-        `- [[Tasks/临时任务/Prepare-release-12345678|Prepare release]] <!-- worktrace-task:${item.id}:focus -->`,
+        `| [[Tasks/限期任务/Prepare-release-12345678|12345678]] | [[Tasks/限期任务/Prepare-release-12345678|Prepare release]] | 限期 | <button>记录进展</button> <!-- worktrace-daily-task:${item.id}:work --> |`,
+        `- [[Tasks/限期任务/Prepare-release-12345678|Prepare release]] <!-- worktrace-task:${item.id}:focus -->`,
         "  Legacy progress already exists in the task log.",
         "",
         "## 待跟进",
@@ -284,7 +284,7 @@ describe("progress log", () => {
       assert.match(upgraded, /<button[^>]+>记录进展<\/button>/);
       assert.equal((upgraded.match(/worktrace-daily-task:12345678-90ab-cdef-1234-567890abcdef:work/g) ?? []).length, 1);
       assert.doesNotMatch(upgraded, /worktrace-task:.*:focus|Legacy progress/);
-      assert.match(upgraded, /> \[!worktrace-task\]- \[\[Tasks\/临时任务\/Prepare-release-12345678\|Prepare release\]\]/);
+      assert.match(upgraded, /> \[!worktrace-task\]- \[\[Tasks\/限期任务\/Prepare-release-12345678\|Prepare release\]\]/);
       assert.match(upgraded, /#Progress log/);
     });
 
@@ -386,7 +386,7 @@ describe("progress log", () => {
       assert.match(twice, /长期任务/);
     });
 
-    it("automatically lists short-term creation but waits for a long-term status change", () => {
+    it("automatically lists deadline-bound task creation but waits for a long-term status change", () => {
       const base: WorkItem = {
         id: "12345678-90ab-cdef-1234-567890abcdef",
         taskKind: "long-term",
@@ -431,9 +431,9 @@ describe("progress log", () => {
 
     it("uses medium urgency for legacy/invalid values and has labels for all three levels", () => {
       assert.equal(taskKindFolderName("long-term"), "长期任务");
-      assert.equal(taskKindFolderName("temporary"), "临时任务");
+      assert.equal(taskKindFolderName("temporary"), "限期任务");
       assert.equal(taskKindLabel("long-term"), "长期任务");
-      assert.equal(taskKindLabel("temporary"), "短期任务");
+      assert.equal(taskKindLabel("temporary"), "限期任务");
       assert.equal(temporaryTaskDueDateMissing("temporary", ""), true);
       assert.equal(temporaryTaskDueDateMissing("temporary", "2026-12-11"), false);
       assert.equal(temporaryTaskDueDateMissing("long-term", ""), false);

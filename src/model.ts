@@ -36,11 +36,11 @@ export type TaskKind = "long-term" | "temporary";
 export type TaskUrgency = "high" | "medium" | "low";
 
 export function taskKindFolderName(kind: TaskKind): string {
-  return kind === "temporary" ? "临时任务" : "长期任务";
+  return kind === "temporary" ? "限期任务" : "长期任务";
 }
 
 export function taskKindLabel(kind: TaskKind): string {
-  return kind === "temporary" ? "短期任务" : "长期任务";
+  return kind === "temporary" ? "限期任务" : "长期任务";
 }
 
 export function temporaryTaskDueDateMissing(kind: TaskKind, dueDate: string): boolean {

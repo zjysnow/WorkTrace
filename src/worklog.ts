@@ -746,7 +746,7 @@ function formatDailyWorkItemEntry(item: WorkItem): string {
   const target = item.parentTaskId
     ? `${item.filePath.replace(/\.md$/, "")}#^${subtaskBlockId(item.id)}`
     : item.filePath.replace(/\.md$/, "");
-  const kind = item.taskKind === "temporary" ? "短期任务" : "长期任务";
+  const kind = item.taskKind === "temporary" ? "限期任务" : "长期任务";
   const marker = `<!-- worktrace-daily-task:${item.id}:work -->`;
   const subtasks = item.subtasks.map((subtask) => {
     const subtaskTarget = `${item.filePath.replace(/\.md$/, "")}#^${subtaskBlockId(subtask.id)}`;

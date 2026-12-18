@@ -74,12 +74,12 @@ export class TaskModal extends Modal {
     };
     const taskTypeSetting = new Setting(contentEl).setName("Task type");
     if (this.initial) {
-      taskTypeSetting.setDesc(this.taskKind === "temporary" ? "短期任务" : "长期任务");
+      taskTypeSetting.setDesc(this.taskKind === "temporary" ? "限期任务" : "长期任务");
     } else {
       taskTypeSetting.addDropdown((dropdown) => {
         dropdown
           .addOption("long-term", "长期任务")
-          .addOption("temporary", "短期任务")
+          .addOption("temporary", "限期任务")
           .setValue(this.taskKind)
           .onChange((value) => {
             if (value !== "long-term" && value !== "temporary") return;
@@ -89,7 +89,7 @@ export class TaskModal extends Modal {
               dueDateSetting
                 .setName(value === "temporary" ? "最晚完成日期" : "Due date")
                 .setDesc(value === "temporary"
-                  ? "短期任务必填；将同步为 Apple 提醒事项截止日期。"
+                  ? "限期任务必填；将同步为 Apple 提醒事项截止日期。"
                   : "Optional. Uses your local date.");
               updateDueDateVisibility();
             }
@@ -123,7 +123,7 @@ export class TaskModal extends Modal {
       .setName(this.taskKind === "temporary" ? "最晚完成日期" : "Due date")
       .setDesc(
         this.taskKind === "temporary"
-          ? "短期任务必填；将同步为 Apple 提醒事项截止日期。"
+          ? "限期任务必填；将同步为 Apple 提醒事项截止日期。"
           : "Optional. Uses your local date.",
       )
       .addText((text) => {
@@ -166,7 +166,7 @@ export class TaskModal extends Modal {
             return;
           }
           if (temporaryTaskDueDateMissing(this.taskKind, this.dueDate)) {
-            this.contentEl.createEl("p", { text: "短期任务需要设置截止日期。", cls: "worktrace-error" });
+            this.contentEl.createEl("p", { text: "限期任务需要设置截止日期。", cls: "worktrace-error" });
             return;
           }
           this.onSubmit({
@@ -419,7 +419,7 @@ export class TextEntryModal extends Modal {
         return;
       }
       if (this.includeDueDate && !this.dueDate) {
-        new Notice("短期任务需要设置最晚完成日期。");
+        new Notice("限期任务需要设置最晚完成日期。");
         return;
       }
       this.onSubmit(
@@ -566,7 +566,7 @@ export class DocumentEntryManagerModal extends Modal {
       if (entry.temporaryTaskId && this.updateStatus) {
         const statusSelect = actions.createEl("select", {
           cls: "dropdown worktrace-entry-manager-status",
-          attr: { "aria-label": "短期任务状态" },
+          attr: { "aria-label": "限期任务状态" },
         });
         for (const [value, label] of [
           ["planned", "待安排"],
@@ -594,7 +594,7 @@ export class DocumentEntryManagerModal extends Modal {
       if (entry.temporaryTaskId && this.updateUrgency) {
         const urgencySelect = actions.createEl("select", {
           cls: "dropdown worktrace-entry-manager-urgency",
-          attr: { "aria-label": "短期任务紧急度" },
+          attr: { "aria-label": "限期任务紧急度" },
         });
         for (const [value, label] of [
           ["high", "高"],
