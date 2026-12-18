@@ -272,6 +272,17 @@
   display: none;
 }
 
+.worktrace-task-kind-icon {
+  align-items: center;
+  color: var(--text-accent);
+  display: inline-flex;
+  font-size: 0.8em;
+  font-weight: var(--font-semibold);
+  justify-content: center;
+  margin-inline-start: 0.25em;
+  vertical-align: middle;
+}
+
 .popover.hover-popover:has(.worktrace-task-note-preview) {
   max-width: min(880px, calc(100vw - 48px));
   width: min(880px, calc(100vw - 48px));

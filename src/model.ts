@@ -43,6 +43,10 @@ export function taskKindLabel(kind: TaskKind): string {
   return kind === "temporary" ? "限期任务" : "长期任务";
 }
 
+export function taskKindIcon(kind: TaskKind): string {
+  return kind === "temporary" ? "⏳" : "∞";
+}
+
 export function temporaryTaskDueDateMissing(kind: TaskKind, dueDate: string): boolean {
   return kind === "temporary" && dueDate.trim().length === 0;
 }
