@@ -6,8 +6,6 @@ import {
   getTaskMarkdown,
   listProgressEntries,
   subtaskProgressEntries,
-  taskKindLabel,
-  taskKindIcon,
   taskKindFolderName,
   taskCanCreateReminder,
   temporaryTaskDueDateMissing,
@@ -260,13 +258,13 @@ describe("progress log", () => {
       const once = appendDailyWorkItem(initial, item);
       const twice = appendDailyWorkItem(once, item);
       assert.equal((twice.match(/worktrace-daily-task:12345678-90ab-cdef-1234-567890abcdef:work/g) ?? []).length, 1);
-      assert.match(twice, /> \[!worktrace-task\]- \[\[Tasks\/限期任务\/Prepare-release-12345678\|Prepare release\]\] <span class="worktrace-task-kind-icon" data-task-kind="temporary" title="限期任务" aria-label="限期任务">⏳<\/span>/);
+      assert.match(twice, /> \[!worktrace-task\]- \[\[Tasks\/限期任务\/Prepare-release-12345678\|Prepare release\]\] <!-- worktrace-daily-task:12345678-90ab-cdef-1234-567890abcdef:work -->/);
       assert.match(twice, /> #### 任务日志/);
       assert.match(twice, /!?\[\[Tasks\/限期任务\/Prepare-release-12345678#Progress log\]\]/);
       assert.match(twice, /> #### 任务日志 <button class="worktrace-daily-progress" data-task-id="12345678-90ab-cdef-1234-567890abcdef">记录进展<\/button>\n> !\[\[Tasks\/限期任务\/Prepare-release-12345678#Progress log\]\]/);
       assert.doesNotMatch(twice, /\| ID \|/);
       assert.deepEqual(extractSectionEntries(twice, "## 工作记录"), [
-        "Prepare release（限期任务）",
+        "Prepare release",
       ]);
 
       const oldTable = [
@@ -337,7 +335,7 @@ describe("progress log", () => {
       assert.equal((withParent.match(/!?\[\[Tasks\/长期任务\/Main-task-parent-12#Progress log\]\]/g) ?? []).length, 1);
       assert.match(withParent, /> #### 任务日志 <button class="worktrace-daily-progress" data-task-id="11111111-2222-4333-8444-555555555555">记录进展<\/button>\n> !\[\[Tasks\/长期任务\/Main-task-parent-12#Progress log\]\]/);
       assert.deepEqual(extractSectionEntries(withParent, "## 工作记录"), [
-        "Main task（长期任务）",
+        "Main task",
         "Child task（进行中）",
       ]);
 
@@ -433,10 +431,6 @@ describe("progress log", () => {
     it("uses medium urgency for legacy/invalid values and has labels for all three levels", () => {
       assert.equal(taskKindFolderName("long-term"), "长期任务");
       assert.equal(taskKindFolderName("temporary"), "限期任务");
-      assert.equal(taskKindLabel("long-term"), "长期任务");
-      assert.equal(taskKindLabel("temporary"), "限期任务");
-      assert.equal(taskKindIcon("long-term"), "∞");
-      assert.equal(taskKindIcon("temporary"), "⏳");
       assert.equal(temporaryTaskDueDateMissing("temporary", ""), true);
       assert.equal(temporaryTaskDueDateMissing("temporary", "2026-12-11"), false);
       assert.equal(temporaryTaskDueDateMissing("long-term", ""), false);

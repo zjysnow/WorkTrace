@@ -1,8 +1,6 @@
 import {
   appendProgressEntry,
   isWorkItemStatus,
-  taskKindIcon,
-  taskKindLabel,
   taskStatusIcon,
   taskUrgencyIcon,
   type StatusHistoryEntry,
@@ -748,9 +746,6 @@ function formatDailyWorkItemEntry(item: WorkItem): string {
   const target = item.parentTaskId
     ? `${item.filePath.replace(/\.md$/, "")}#^${subtaskBlockId(item.id)}`
     : item.filePath.replace(/\.md$/, "");
-  const kind = item.taskKind;
-  const kindLabel = taskKindLabel(kind);
-  const kindIcon = taskKindIcon(kind);
   const marker = `<!-- worktrace-daily-task:${item.id}:work -->`;
   const subtasks = item.subtasks.map((subtask) => {
     const subtaskTarget = `${item.filePath.replace(/\.md$/, "")}#^${subtaskBlockId(subtask.id)}`;
@@ -770,7 +765,7 @@ function formatDailyWorkItemEntry(item: WorkItem): string {
     `> ![[${item.filePath.replace(/\.md$/, "")}#Progress log]]`,
   ].join("\n");
   const content = [subtaskSection, logSection].filter(Boolean).join("\n");
-  return `> [!worktrace-task]- [[${target}|${item.title}]] <span class="worktrace-task-kind-icon" data-task-kind="${kind}" title="${kindLabel}" aria-label="${kindLabel}">${kindIcon}</span> ${marker}\n${content}`;
+  return `> [!worktrace-task]- [[${target}|${item.title}]] ${marker}\n${content}`;
 }
 
 export function rebuildDailyWorkEntries(
@@ -1010,10 +1005,7 @@ export function extractSectionEntries(markdown: string, heading: string): string
       return [trimmed
         .replace(/^>\s*\[!worktrace-task\]-\s+/, "")
         .replace(/<button\b[^>]*>.*?<\/button>/gi, "")
-        .replace(
-          /\s*<span class="worktrace-task-kind-icon"[^>]*data-task-kind="(long-term|temporary)"[^>]*>.*?<\/span>/gi,
-          (_match, kind: string) => `（${taskKindLabel(kind === "temporary" ? "temporary" : "long-term")}）`,
-        )
+        .replace(/\s*<span class="worktrace-task-kind-icon"[^>]*>.*?<\/span>/gi, "")
         .replace(/<!--.*?-->/g, "")
         .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
         .trim()];
