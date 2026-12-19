@@ -18,6 +18,7 @@ export interface WorkItem {
   lastSyncedDueDate?: string;
   lastSyncedAt?: string;
   syncStatus?: "ok" | "missing" | "error";
+  archived?: boolean;
   filePath: string;
 }
 
@@ -37,6 +38,23 @@ export type TaskUrgency = "high" | "medium" | "low";
 
 export function taskKindFolderName(kind: TaskKind): string {
   return kind === "temporary" ? "限期任务" : "长期任务";
+}
+
+export function taskArchiveFolderPath(tasksFolder: string, kind: TaskKind): string {
+  const root = tasksFolder.replace(/\/+$/, "");
+  return `${root ? `${root}/` : ""}已完成/${taskKindFolderName(kind)}`;
+}
+
+export function legacyTaskArchiveFolderPath(tasksFolder: string, kind: TaskKind): string {
+  const root = tasksFolder.replace(/\/+$/, "");
+  return `${root ? `${root}/` : ""}.archive/tasks/${taskKindFolderName(kind)}`;
+}
+
+export function isArchivedTaskPath(filePath: string, tasksFolder: string): boolean {
+  return (["long-term", "temporary"] as const).some((kind) => [
+    taskArchiveFolderPath(tasksFolder, kind),
+    legacyTaskArchiveFolderPath(tasksFolder, kind),
+  ].some((folder) => filePath.startsWith(`${folder}/`)));
 }
 
 export function temporaryTaskDueDateMissing(kind: TaskKind, dueDate: string): boolean {

@@ -4,9 +4,12 @@ import {
   appendProgressEntry,
   decideCompletionSync,
   getTaskMarkdown,
+  isArchivedTaskPath,
+  legacyTaskArchiveFolderPath,
   listProgressEntries,
   subtaskProgressEntries,
   taskKindFolderName,
+  taskArchiveFolderPath,
   taskCanCreateReminder,
   temporaryTaskDueDateMissing,
   taskStatusIcon,
@@ -431,6 +434,12 @@ describe("progress log", () => {
     it("uses medium urgency for legacy/invalid values and has labels for all three levels", () => {
       assert.equal(taskKindFolderName("long-term"), "长期任务");
       assert.equal(taskKindFolderName("temporary"), "限期任务");
+      assert.equal(taskArchiveFolderPath("Tasks/", "long-term"), "Tasks/已完成/长期任务");
+      assert.equal(legacyTaskArchiveFolderPath("Tasks/", "long-term"), "Tasks/.archive/tasks/长期任务");
+      assert.equal(isArchivedTaskPath("Tasks/已完成/长期任务/Plan-a1b2c3d4.md", "Tasks"), true);
+      assert.equal(isArchivedTaskPath("Tasks/.archive/tasks/长期任务/Plan-a1b2c3d4.md", "Tasks"), true);
+      assert.equal(isArchivedTaskPath("Tasks/.archive/subtasks/Plan-a1b2c3d4.md", "Tasks"), false);
+      assert.equal(isArchivedTaskPath("Tasks/长期任务/Plan-a1b2c3d4.md", "Tasks"), false);
       assert.equal(temporaryTaskDueDateMissing("temporary", ""), true);
       assert.equal(temporaryTaskDueDateMissing("temporary", "2026-12-11"), false);
       assert.equal(temporaryTaskDueDateMissing("long-term", ""), false);

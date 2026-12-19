@@ -88,6 +88,7 @@ export class WorkTraceView extends ItemView {
     if (item.project) metadata.createSpan({ text: item.project });
     if (item.dueDate) metadata.createSpan({ text: `Due ${item.dueDate}` });
     metadata.createSpan({ text: this.statusLabel(item.status) });
+    if (item.archived) metadata.createSpan({ text: "Archived", cls: "worktrace-muted" });
     if (item.syncStatus === "missing") {
       metadata.createSpan({ text: "Reminder missing", cls: "worktrace-warning" });
     } else if (item.syncStatus === "error") {

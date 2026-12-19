@@ -20,10 +20,13 @@ import {
   DEFAULT_SETTINGS,
   formatLocalDate,
   getTaskMarkdown,
+  isArchivedTaskPath,
   isWorkItemStatus,
+  legacyTaskArchiveFolderPath,
   listProgressEntries,
   normalizeProjectNames,
   subtaskProgressEntries,
+  taskArchiveFolderPath,
   taskKindFolderName,
   taskCanCreateReminder,
   taskUrgencyIcon,
@@ -283,6 +286,8 @@ export default class WorkTracePlugin extends Plugin {
         .then(() => this.migrateTemporaryWorkTasks())
         .then(() => this.migrateTaskFileNames())
         .then(() => this.migrateLegacySubtasks())
+        .then(() => this.migrateLegacySubtaskArchive())
+        .then(() => this.reconcileTaskArchive())
         .then(() => this.ensureCalendarNotes())
         .then(() => this.checkWeeklySummaryRefresh())
         .then(() => {
@@ -806,6 +811,12 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.createdAt = new Date().toISOString();
       frontmatter.updatedAt = new Date().toISOString();
     });
+    if (status === "completed") {
+      await this.setTaskArchiveState(
+        { filePath: file.path, title: input.title, id, taskKind: input.taskKind },
+        true,
+      );
+    }
     await this.rememberProject(input.project);
     new Notice("Work item created in Obsidian.");
     if (input.taskKind === "temporary") {
@@ -855,7 +866,7 @@ export default class WorkTracePlugin extends Plugin {
         contents.replace(/^# .*$/m, () => `# ${input.title}`),
       );
     }
-    await this.renameTaskFile(item.filePath, input.title, item.id, input.taskKind);
+    await this.renameTaskFile(item.filePath, input.title, item.id, input.taskKind, status === "completed");
     if (input.taskKind === "temporary") {
       await this.updateTemporaryTaskDailyMetadata(item.id, undefined, input.urgency);
     }
@@ -929,6 +940,12 @@ export default class WorkTracePlugin extends Plugin {
     return normalizePath(`${root}/${taskKindFolderName(kind)}`);
   }
 
+  private taskArchiveFolder(kind: TaskKind): string {
+    const root = normalizePath(this.settings.tasksFolder.trim());
+    if (!root) throw new Error("Set a task folder in WorkTrace settings.");
+    return normalizePath(taskArchiveFolderPath(root, kind));
+  }
+
   private async migrateTaskFolders(): Promise<void> {
     const root = normalizePath(this.settings.tasksFolder.trim());
     if (!root) throw new Error("Set a task folder in WorkTrace settings.");
@@ -951,6 +968,7 @@ export default class WorkTracePlugin extends Plugin {
       !file.path.startsWith(`${root}/限期任务/`) &&
       !file.path.startsWith(`${root}/临时任务/`) &&
       !file.path.startsWith(`${root}/.archive/`) &&
+      !file.path.startsWith(`${root}/已完成/`) &&
       file.path !== overviewPath
     );
     for (const file of legacyFiles) {
@@ -1096,19 +1114,23 @@ export default class WorkTracePlugin extends Plugin {
     const path = normalizePath(`${folder}/任务总览.md`);
     const existing = this.app.vault.getAbstractFileByPath(path);
     if (existing instanceof TFile) {
-    await this.app.vault.process(existing, (contents) => contents
-      .replaceAll("长期任务与临时任务；临时任务", "长期任务与限期任务；限期任务")
-      .replaceAll("长期任务与短期任务；短期任务", "长期任务与限期任务；限期任务"));
+      await this.app.vault.process(existing, (contents) => contents
+        .replaceAll("长期任务与临时任务；临时任务", "长期任务与限期任务；限期任务")
+        .replaceAll("长期任务与短期任务；短期任务", "长期任务与限期任务；限期任务")
+        .replaceAll(
+          "已完成任务会归档到 `.archive/tasks/`，可在下方归档列表中重新打开或删除。",
+          "已完成任务会移动到 `已完成/` 下对应分类，可在下方“已完成”列表中重新打开或删除。",
+        ));
       return existing;
     }
     return this.app.vault.create(
       path,
-    `# WorkTrace 任务总览\n\n通过下方两个任务表格分别管理长期任务与限期任务；限期任务需要设置最晚完成日期，并同步到 Apple 提醒事项。\n\n\`\`\`worktrace-tasks\n\`\`\`\n`,
+      `# WorkTrace 任务总览\n\n通过下方两个任务表格分别管理长期任务与限期任务；限期任务需要设置最晚完成日期，并同步到 Apple 提醒事项。已完成任务会移动到 \`已完成/\` 下对应分类，可在下方“已完成”列表中重新打开或删除。\n\n\`\`\`worktrace-tasks\n\`\`\`\n`,
     );
   }
 
   private async migrateTaskFileNames(): Promise<void> {
-    const parents = await this.loadItems();
+    const parents = (await this.loadItems()).filter((parent) => !parent.archived);
     for (const parent of parents) {
       await this.renameTaskFile(parent.filePath, parent.title, parent.id, parent.taskKind);
       const current = await this.findTask(parent.id);
@@ -1122,14 +1144,27 @@ export default class WorkTracePlugin extends Plugin {
     }
   }
 
+  private async reconcileTaskArchive(): Promise<void> {
+    for (const item of await this.loadItems()) {
+      await this.setTaskArchiveState(item, item.completed);
+    }
+    const root = normalizePath(this.settings.tasksFolder.trim());
+    const legacyArchive = this.app.vault.getAbstractFileByPath(`${root}/.archive`);
+    if (legacyArchive instanceof TFolder) await this.removeEmptyFolders(legacyArchive);
+  }
+
   private async migrateLegacySubtasks(): Promise<void> {
     const folder = normalizePath(this.settings.tasksFolder.trim());
     const parents = await this.loadItems();
     const parentsById = new Map(parents.map((parent) => [parent.id, parent]));
-    const archiveFolder = normalizePath(`${folder}/.archive/subtasks`);
+    const archiveFolder = normalizePath(`${folder}/已完成/子任务`);
 
     for (const file of this.app.vault.getMarkdownFiles()) {
-      if (!file.path.startsWith(`${folder}/`) || file.path.startsWith(`${folder}/.archive/`)) continue;
+      if (
+        !file.path.startsWith(`${folder}/`) ||
+        file.path.startsWith(`${folder}/.archive/`) ||
+        file.path.startsWith(`${folder}/已完成/`)
+      ) continue;
       const contents = await this.app.vault.read(file);
       const frontmatter = this.readFrontmatter(contents);
       const parentId = this.stringValue(frontmatter.parentTaskId);
@@ -1173,6 +1208,18 @@ export default class WorkTracePlugin extends Plugin {
 
     const legacyFolder = this.app.vault.getAbstractFileByPath(`${folder}/子任务`);
     if (legacyFolder instanceof TFolder) await this.removeEmptyFolders(legacyFolder);
+  }
+
+  private async migrateLegacySubtaskArchive(): Promise<void> {
+    const root = normalizePath(this.settings.tasksFolder.trim());
+    const oldArchive = normalizePath(`${root}/.archive/subtasks`);
+    const visibleArchive = normalizePath(`${root}/已完成/子任务`);
+    const source = this.app.vault.getAbstractFileByPath(oldArchive);
+    if (!(source instanceof TFolder)) return;
+    await this.ensureFolder(normalizePath(`${root}/已完成`));
+    await this.migrateLegacyFolder(oldArchive, visibleArchive);
+    const remaining = this.app.vault.getAbstractFileByPath(oldArchive);
+    if (remaining instanceof TFolder) await this.removeEmptyFolders(remaining);
   }
 
   private async removeEmptyFolders(folder: TFolder): Promise<void> {
@@ -1228,8 +1275,10 @@ export default class WorkTracePlugin extends Plugin {
     title: string,
     id: string,
     taskKind: TaskKind,
+    archived = false,
   ): Promise<void> {
-    const target = normalizePath(`${this.taskFolder(taskKind)}/${taskFileName(title, id)}`);
+    const targetFolder = archived ? this.taskArchiveFolder(taskKind) : this.taskFolder(taskKind);
+    const target = normalizePath(`${targetFolder}/${taskFileName(title, id)}`);
     if (target === filePath) return;
     const existing = this.app.vault.getAbstractFileByPath(target);
     if (existing) {
@@ -1238,10 +1287,34 @@ export default class WorkTracePlugin extends Plugin {
     }
     const file = this.app.vault.getAbstractFileByPath(filePath);
     if (!(file instanceof TFile)) return;
+    if (archived) await this.ensureFolder(targetFolder);
+    await this.app.fileManager.renameFile(file, target);
+  }
+
+  private async setTaskArchiveState(
+    item: Pick<WorkItem, "filePath" | "title" | "id" | "taskKind">,
+    archived: boolean,
+  ): Promise<void> {
+    const file = this.app.vault.getAbstractFileByPath(item.filePath);
+    if (!(file instanceof TFile)) throw new Error(`Task note not found: ${item.filePath}`);
+    const targetFolder = archived ? this.taskArchiveFolder(item.taskKind) : this.taskFolder(item.taskKind);
+    const target = normalizePath(`${targetFolder}/${taskFileName(item.title, item.id)}`);
+    if (target === file.path) return;
+    if (this.app.vault.getAbstractFileByPath(target)) {
+      throw new Error(`Could not ${archived ? "archive" : "restore"} task “${item.title}”: ${target} already exists.`);
+    }
+    if (archived) await this.ensureFolder(targetFolder);
     await this.app.fileManager.renameFile(file, target);
   }
 
   private async renderTaskDashboard(element: HTMLElement): Promise<void> {
+    const previousSectionStates = new Map<string, boolean>();
+    for (const section of Array.from(
+      element.querySelectorAll<HTMLDetailsElement>("details[data-worktrace-section]"),
+    )) {
+      const id = section.dataset.worktraceSection;
+      if (id) previousSectionStates.set(id, section.open);
+    }
     element.empty();
     element.addClass("worktrace-task-dashboard");
     const header = element.createDiv({ cls: "worktrace-dashboard-header" });
@@ -1264,23 +1337,58 @@ export default class WorkTracePlugin extends Plugin {
     refresh.addEventListener("click", refreshDashboard);
 
     const items = await this.loadItems();
-    const longTermSection = element.createDiv({ cls: "worktrace-dashboard-section" });
-    const longTermItems = items.filter((item) => item.taskKind === "long-term");
-    longTermSection.createEl("h3", { text: `长期任务 (${longTermItems.length})` });
-    this.renderTaskDashboardItems(
-      longTermSection,
+    const longTermItems = items.filter((item) => !item.archived && item.taskKind === "long-term");
+    this.renderTaskDashboardSection(
+      element,
+      "long-term",
+      "长期任务",
       longTermItems,
-      element,
       refreshDashboard,
+      "暂无任务。",
+      previousSectionStates.get("long-term") ?? true,
     );
-    const temporarySection = element.createDiv({ cls: "worktrace-dashboard-section" });
-    const temporaryItems = items.filter((item) => item.taskKind === "temporary");
-    temporarySection.createEl("h3", { text: `限期任务 (${temporaryItems.length})` });
-    this.renderTaskDashboardItems(
-      temporarySection,
-      temporaryItems,
+    const temporaryItems = items.filter((item) => !item.archived && item.taskKind === "temporary");
+    this.renderTaskDashboardSection(
       element,
+      "temporary",
+      "限期任务",
+      temporaryItems,
       refreshDashboard,
+      "暂无任务。",
+      previousSectionStates.get("temporary") ?? true,
+    );
+    const archivedItems = items.filter((item) => item.archived);
+    this.renderTaskDashboardSection(
+      element,
+      "completed",
+      "已完成",
+      archivedItems,
+      refreshDashboard,
+      "暂无已完成任务。",
+      previousSectionStates.get("completed") ?? false,
+    );
+  }
+
+  private renderTaskDashboardSection(
+    container: HTMLElement,
+    id: string,
+    title: string,
+    items: WorkItem[],
+    refreshDashboard: () => void,
+    emptyMessage: string,
+    open: boolean,
+  ): void {
+    const section = container.createEl("details", { cls: "worktrace-dashboard-section" });
+    section.dataset.worktraceSection = id;
+    section.open = open;
+    section.createEl("summary", { text: `${title} (${items.length})` });
+    const sectionContent = section.createDiv({ cls: "worktrace-dashboard-section-content" });
+    this.renderTaskDashboardItems(
+      sectionContent,
+      items,
+      container,
+      refreshDashboard,
+      emptyMessage,
     );
   }
 
@@ -1289,9 +1397,10 @@ export default class WorkTracePlugin extends Plugin {
     items: WorkItem[],
     dashboard: HTMLElement,
     refreshDashboard: () => void,
+    emptyMessage: string,
   ): void {
     if (items.length === 0) {
-      container.createEl("p", { text: "暂无任务。", cls: "worktrace-empty" });
+      container.createEl("p", { text: emptyMessage, cls: "worktrace-empty" });
       return;
     }
     const columns = container.createDiv({ cls: "worktrace-dashboard-columns" });
@@ -1305,7 +1414,10 @@ export default class WorkTracePlugin extends Plugin {
       const taskCell = row.createDiv({ cls: "worktrace-dashboard-task-cell" });
       const checkbox = taskCell.createEl("input", { type: "checkbox" });
       checkbox.checked = item.completed;
-      checkbox.setAttribute("aria-label", item.completed ? "Reopen task" : "Complete task");
+      checkbox.setAttribute(
+        "aria-label",
+        item.archived ? "Reopen archived task" : item.completed ? "Reopen task" : "Complete task",
+      );
       checkbox.addEventListener("change", () => {
         void (async () => {
           await this.setTaskStatus(
@@ -1343,6 +1455,20 @@ export default class WorkTracePlugin extends Plugin {
       edit.addEventListener("click", () => this.openEditModal(item, refreshDashboard));
       const subtasks = actions.createEl("button", { text: "Subtasks" });
       subtasks.addEventListener("click", () => this.openSubtaskManager(item));
+      const remove = actions.createEl("button", { text: "删除" });
+      remove.setAttribute("aria-label", `删除任务：${item.title}`);
+      remove.addEventListener("click", () => {
+        new DeleteTaskConfirmModal(this.app, item.title, async () => {
+          await this.deleteTask(item.id);
+          new Notice("Task moved to Obsidian trash. Its Apple Reminder was not deleted.");
+          await this.refreshBoard();
+          try {
+            await this.renderTaskDashboard(dashboard);
+          } catch (error) {
+            this.reportError("Could not refresh task overview", error);
+          }
+        }).open();
+      });
     }
   }
 
@@ -1989,9 +2115,13 @@ export default class WorkTracePlugin extends Plugin {
     if (!folder) return [];
     const longTermFolder = this.taskFolder("long-term");
     const temporaryFolder = this.taskFolder("temporary");
+    const longTermArchiveFolder = this.taskArchiveFolder("long-term");
+    const temporaryArchiveFolder = this.taskArchiveFolder("temporary");
+    const legacyTemporaryArchiveFolder = normalizePath(legacyTaskArchiveFolderPath(folder, "temporary"));
     const files = this.app.vault.getMarkdownFiles().filter((file) =>
-      (file.path.startsWith(`${longTermFolder}/`) || file.path.startsWith(`${temporaryFolder}/`)) &&
-      !file.path.startsWith(`${folder}/.archive/`)
+      file.path.startsWith(`${longTermFolder}/`) ||
+      file.path.startsWith(`${temporaryFolder}/`) ||
+      isArchivedTaskPath(file.path, folder)
     );
     const items: WorkItem[] = [];
     for (const file of files) {
@@ -1999,12 +2129,14 @@ export default class WorkTracePlugin extends Plugin {
       const frontmatter = this.readFrontmatter(content);
       if (typeof frontmatter.worktraceId !== "string" || typeof frontmatter.title !== "string") continue;
       const taskParentId = this.stringValue(frontmatter.parentTaskId);
-      if (taskParentId || file.path.startsWith(`${folder}/.archive/`)) continue;
+      if (taskParentId) continue;
       const completed = frontmatter.completed === true || frontmatter.status === "completed";
       const status = this.workItemStatusValue(frontmatter.status, completed);
       const urgency = taskUrgencyValue(frontmatter.urgency);
       const taskKind: TaskKind = frontmatter.taskKind === "temporary" ||
-        file.path.startsWith(`${temporaryFolder}/`)
+        file.path.startsWith(`${temporaryFolder}/`) ||
+        file.path.startsWith(`${temporaryArchiveFolder}/`) ||
+        file.path.startsWith(`${legacyTemporaryArchiveFolder}/`)
         ? "temporary"
         : "long-term";
       items.push({
@@ -2028,6 +2160,8 @@ export default class WorkTracePlugin extends Plugin {
         lastSyncedDueDate: this.stringValue(frontmatter.lastSyncedDueDate),
         lastSyncedAt: this.stringValue(frontmatter.lastSyncedAt),
         syncStatus: this.syncStatusValue(frontmatter.syncStatus),
+        archived: file.path.startsWith(`${longTermArchiveFolder}/`) ||
+          file.path.startsWith(`${temporaryArchiveFolder}/`),
         filePath: file.path,
       });
     }
@@ -2113,7 +2247,10 @@ export default class WorkTracePlugin extends Plugin {
       const remoteById = new Map((response.reminders ?? []).map((reminder) => [reminder.worktraceId, reminder]));
       const items = await this.loadItems();
       for (const item of items) {
-        if (!taskCanCreateReminder(item.taskKind, item.dueDate)) continue;
+        if (!taskCanCreateReminder(item.taskKind, item.dueDate)) {
+          await this.setTaskArchiveState(item, item.completed);
+          continue;
+        }
         const remote = remoteById.get(item.id);
         if (!remote) {
           if (item.linkedToReminder) {
@@ -2124,6 +2261,7 @@ export default class WorkTracePlugin extends Plugin {
             const created = await this.upsertReminder(item);
             await this.setSyncMetadata(item, created.completed);
           }
+          await this.setTaskArchiveState(item, item.completed);
           continue;
         }
 
@@ -2176,6 +2314,7 @@ export default class WorkTracePlugin extends Plugin {
       await this.upsertReminder({ ...item, completed: completionForReminder });
     }
     await this.setSyncMetadata(item, completionForReminder);
+    await this.setTaskArchiveState(item, completionForReminder);
   }
 
   private async upsertReminder(item: WorkItem): Promise<Reminder> {
@@ -2222,6 +2361,7 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.completed = nextStatus === "completed";
       frontmatter.updatedAt = new Date().toISOString();
     });
+    await this.setTaskArchiveState(item, nextStatus === "completed");
     if (statusChanged && (nextStatus === "in-progress" || nextStatus === "waiting")) {
       await this.ensureCalendarNotes(new Date(), true);
     }
@@ -2237,7 +2377,16 @@ export default class WorkTracePlugin extends Plugin {
 
   private isTaskFile(file: TFile): boolean {
     return file.path.startsWith(`${this.taskFolder("long-term")}/`) ||
-      file.path.startsWith(`${this.taskFolder("temporary")}/`);
+      file.path.startsWith(`${this.taskFolder("temporary")}/`) ||
+      isArchivedTaskPath(file.path, normalizePath(this.settings.tasksFolder.trim()));
+  }
+
+  private async deleteTask(taskId: string): Promise<void> {
+    const item = await this.findTask(taskId);
+    if (!item) throw new Error(`Task not found: ${taskId}`);
+    const file = this.app.vault.getAbstractFileByPath(item.filePath);
+    if (!(file instanceof TFile)) throw new Error(`Task note not found: ${item.filePath}`);
+    await this.app.vault.trash(file, false);
   }
 
   private reportError(prefix: string, error: unknown): void {
@@ -2507,5 +2656,44 @@ class HelperUpdateConfirmModal extends Modal {
             void this.onConfirm().finally(() => this.close());
           }),
       );
+  }
+}
+
+class DeleteTaskConfirmModal extends Modal {
+  constructor(
+    app: App,
+    private readonly taskTitle: string,
+    private readonly onConfirm: () => Promise<void>,
+  ) {
+    super(app);
+  }
+
+  onOpen(): void {
+    this.contentEl.createEl("h2", { text: "删除任务？" });
+    this.contentEl.createEl("p", {
+      text: `确定将“${this.taskTitle}”移入 Obsidian 垃圾箱吗？这不会删除对应的 Apple 提醒事项。`,
+    });
+    new Setting(this.contentEl)
+      .addButton((button) =>
+        button.setButtonText("取消").onClick(() => this.close()),
+      )
+      .addButton((button) =>
+        button
+          .setButtonText("移入垃圾箱")
+          .setWarning()
+          .onClick(() => {
+            button.setDisabled(true);
+            void this.onConfirm()
+              .then(() => this.close())
+              .catch((error: unknown) => {
+                button.setDisabled(false);
+                new Notice(`Could not delete task: ${error instanceof Error ? error.message : String(error)}`);
+              });
+          }),
+      );
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
   }
 }

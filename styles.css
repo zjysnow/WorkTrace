@@ -110,6 +110,17 @@
   margin-left: auto;
 }
 
+.worktrace-dashboard-section {
+  margin: 14px 0;
+}
+
+.worktrace-dashboard-section > summary {
+  cursor: pointer;
+  font-size: var(--h3-size, var(--font-ui-large));
+  font-weight: var(--font-semibold);
+  margin-bottom: 8px;
+}
+
 .worktrace-dashboard-item {
   align-items: center;
   border-bottom: 1px solid var(--background-modifier-border);
