@@ -566,7 +566,7 @@
 
   .worktrace-dashboard-item > .worktrace-item-actions {
     grid-area: actions;
-    justify-content: flex-start;
+    justify-content: flex-end;
   }
 
   .worktrace-dashboard-columns-long-term,
