@@ -110,6 +110,11 @@
   margin-left: auto;
 }
 
+.worktrace-task-dashboard {
+  container-name: worktrace-dashboard;
+  container-type: inline-size;
+}
+
 .worktrace-dashboard-section {
   margin: 14px 0;
 }
@@ -514,10 +519,54 @@
   justify-content: flex-end;
 }
 
-@media (max-width: 900px) {
+@container worktrace-dashboard (max-width: 900px) {
   .worktrace-dashboard-item-long-term,
   .worktrace-dashboard-item-temporary {
+    gap: 6px 12px;
     grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .worktrace-dashboard-item-long-term {
+    grid-template-areas:
+      "task urgency"
+      "status urgency"
+      "actions actions";
+  }
+
+  .worktrace-dashboard-item-temporary {
+    grid-template-areas:
+      "task urgency"
+      "status urgency"
+      "planned-date urgency"
+      "completion-date urgency"
+      "actions actions";
+  }
+
+  .worktrace-dashboard-task-cell {
+    grid-area: task;
+  }
+
+  .worktrace-dashboard-status-cell {
+    grid-area: status;
+    margin-left: 28px;
+  }
+
+  .worktrace-dashboard-date-cell[data-label="计划截止日期"] {
+    grid-area: planned-date;
+  }
+
+  .worktrace-dashboard-date-cell[data-label="实际完成"] {
+    grid-area: completion-date;
+  }
+
+  .worktrace-dashboard-item > .worktrace-dashboard-urgency-cell {
+    grid-area: urgency;
+    justify-self: end;
+  }
+
+  .worktrace-dashboard-item > .worktrace-item-actions {
+    grid-area: actions;
+    justify-content: flex-start;
   }
 
   .worktrace-dashboard-columns-long-term,
@@ -525,25 +574,15 @@
     display: none;
   }
 
-  .worktrace-dashboard-status-cell,
   .worktrace-dashboard-date-cell {
-    grid-column: 1;
     margin-left: 28px;
   }
 
+  .worktrace-dashboard-status-cell::before,
   .worktrace-dashboard-date-cell::before {
     color: var(--text-muted);
     content: attr(data-label) "：";
     margin-right: 4px;
-  }
-
-  .worktrace-dashboard-item > .worktrace-dashboard-urgency-cell {
-    grid-column: 2;
-  }
-
-  .worktrace-dashboard-item > .worktrace-item-actions {
-    grid-column: 1 / -1;
-    justify-content: flex-start;
   }
 }
 

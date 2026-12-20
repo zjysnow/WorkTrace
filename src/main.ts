@@ -1484,6 +1484,7 @@ export default class WorkTracePlugin extends Plugin {
       row.createSpan({
         text: this.statusLabel(item.status),
         cls: "worktrace-dashboard-status worktrace-dashboard-status-cell",
+        attr: { "data-label": "状态" },
       });
       if (taskKind === "temporary") {
         row.createSpan({
