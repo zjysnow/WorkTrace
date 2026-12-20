@@ -6,6 +6,7 @@ import {
   getTaskMarkdown,
   isArchivedTaskPath,
   legacyTaskArchiveFolderPath,
+  latestCompletionTimestamp,
   listProgressEntries,
   subtaskProgressEntries,
   taskKindFolderName,
@@ -74,6 +75,17 @@ import {
 } from "../src/worklog";
 
 describe("completion synchronization", () => {
+  it("uses the latest completed transition as a legacy completion-date fallback", () => {
+    assert.equal(latestCompletionTimestamp([
+      { status: "completed", changedAt: "2026-12-10T12:00:00.000Z" },
+      { status: "in-progress", changedAt: "2026-12-11T12:00:00.000Z" },
+      { status: "completed", changedAt: "2026-12-12T12:00:00.000Z" },
+    ]), "2026-12-12T12:00:00.000Z");
+    assert.equal(latestCompletionTimestamp([
+      { status: "in-progress", changedAt: "2026-12-12T12:00:00.000Z" },
+    ]), "");
+  });
+
   it("normalizes project names by trimming and ignoring case-insensitive duplicates", () => {
     assert.deepEqual(normalizeProjectNames([" DPU ", "NPU", "dpu", "", "NPU "]), ["DPU", "NPU"]);
   });

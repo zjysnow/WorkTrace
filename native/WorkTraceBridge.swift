@@ -18,6 +18,7 @@ private struct ReminderDTO: Encodable {
     let listName: String
     let calendarIdentifier: String
     let lastModifiedAt: String
+    let completionDate: String?
 }
 
 private struct ReminderListDTO: Encodable {
@@ -214,7 +215,8 @@ private struct WorkTraceBridge {
             dueDate: dueDateString(reminder.dueDateComponents),
             listName: reminder.calendar.title,
             calendarIdentifier: reminder.calendar.calendarIdentifier,
-            lastModifiedAt: ISO8601DateFormatter().string(from: reminder.lastModifiedDate ?? .distantPast)
+            lastModifiedAt: ISO8601DateFormatter().string(from: reminder.lastModifiedDate ?? .distantPast),
+            completionDate: reminder.completionDate.map { ISO8601DateFormatter().string(from: $0) }
         )
     }
 

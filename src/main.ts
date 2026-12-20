@@ -22,6 +22,7 @@ import {
   getTaskMarkdown,
   isArchivedTaskPath,
   isWorkItemStatus,
+  latestCompletionTimestamp,
   legacyTaskArchiveFolderPath,
   listProgressEntries,
   normalizeProjectNames,
@@ -782,7 +783,7 @@ export default class WorkTracePlugin extends Plugin {
     },
   ): Promise<string> {
     if (temporaryTaskDueDateMissing(input.taskKind, input.dueDate)) {
-      throw new Error("限期任务需要设置最晚完成日期。");
+      throw new Error("限期任务需要设置计划截止日期。");
     }
     const status = input.taskKind === "temporary" ? "in-progress" : input.status;
     const folder = this.taskFolder(input.taskKind);
@@ -790,6 +791,7 @@ export default class WorkTracePlugin extends Plugin {
     const id = crypto.randomUUID();
     const filePath = normalizePath(`${folder}/${taskFileName(input.title, id)}`);
     const timestamp = formatLocalDate();
+    const now = new Date().toISOString();
     const file = await this.app.vault.create(filePath, getTaskMarkdown(input.title, timestamp));
     await this.updateFrontmatter(file.path, (frontmatter) => {
       frontmatter.worktraceId = id;
@@ -800,16 +802,17 @@ export default class WorkTracePlugin extends Plugin {
       frontmatter.urgency = input.urgency;
       frontmatter.status = status;
       frontmatter.completed = status === "completed";
+      if (status === "completed") frontmatter.completedAt = now;
       frontmatter.statusHistory = [{
         status,
-        changedAt: new Date().toISOString(),
+        changedAt: now,
       }];
       frontmatter.reminderList = this.settings.selectedReminderListName;
       frontmatter.reminderSource = this.settings.selectedReminderSourceName;
       frontmatter.reminderCalendarIdentifier = this.settings.selectedReminderCalendarIdentifier;
       frontmatter.linkedToReminder = false;
-      frontmatter.createdAt = new Date().toISOString();
-      frontmatter.updatedAt = new Date().toISOString();
+      frontmatter.createdAt = now;
+      frontmatter.updatedAt = now;
     });
     if (status === "completed") {
       await this.setTaskArchiveState(
@@ -839,11 +842,13 @@ export default class WorkTracePlugin extends Plugin {
     },
   ): Promise<void> {
     if (temporaryTaskDueDateMissing(input.taskKind, input.dueDate)) {
-      throw new Error("限期任务需要设置最晚完成日期。");
+      throw new Error("限期任务需要设置计划截止日期。");
     }
     const status = input.taskKind === "temporary" ? "in-progress" : input.status;
     const statusChanged = item.status !== status;
+    const now = new Date().toISOString();
     await this.updateFrontmatter(item.filePath, (frontmatter) => {
+      const wasCompleted = frontmatter.completed === true || frontmatter.status === "completed";
       frontmatter.title = input.title;
       frontmatter.project = input.project;
       frontmatter.dueDate = input.dueDate;
@@ -852,12 +857,13 @@ export default class WorkTracePlugin extends Plugin {
       if (frontmatter.status !== status) {
         frontmatter.statusHistory = [
           ...this.statusHistoryValue(frontmatter.statusHistory),
-          { status, changedAt: new Date().toISOString() },
+          { status, changedAt: now },
         ];
       }
       frontmatter.status = status;
       frontmatter.completed = status === "completed";
-      frontmatter.updatedAt = new Date().toISOString();
+      if (status === "completed" && !wasCompleted) frontmatter.completedAt = now;
+      frontmatter.updatedAt = now;
     });
     await this.rememberProject(input.project);
     const file = this.app.vault.getAbstractFileByPath(item.filePath);
@@ -1125,7 +1131,7 @@ export default class WorkTracePlugin extends Plugin {
     }
     return this.app.vault.create(
       path,
-      `# WorkTrace 任务总览\n\n通过下方两个任务表格分别管理长期任务与限期任务；限期任务需要设置最晚完成日期，并同步到 Apple 提醒事项。已完成任务会移动到 \`已完成/\` 下对应分类，可在下方“已完成”列表中重新打开或删除。\n\n\`\`\`worktrace-tasks\n\`\`\`\n`,
+      `# WorkTrace 任务总览\n\n通过下方两个任务表格分别管理长期任务与限期任务；限期任务记录计划截止日期，并同步到 Apple 提醒事项；完成后记录实际完成日期。已完成任务会移动到 \`已完成/\` 下对应分类，可在下方“已完成”列表中重新打开或删除。\n\n\`\`\`worktrace-tasks\n\`\`\`\n`,
     );
   }
 
@@ -1146,6 +1152,17 @@ export default class WorkTracePlugin extends Plugin {
 
   private async reconcileTaskArchive(): Promise<void> {
     for (const item of await this.loadItems()) {
+      if (item.completed) {
+        await this.updateFrontmatter(item.filePath, (frontmatter) => {
+          if (this.timestampValue(frontmatter.completedAt)) return;
+          frontmatter.completedAt =
+            item.completedAt ||
+            latestCompletionTimestamp(this.statusHistoryValue(frontmatter.statusHistory)) ||
+            this.timestampValue(frontmatter.updatedAt) ||
+            this.timestampValue(frontmatter.createdAt) ||
+            new Date().toISOString();
+        });
+      }
       await this.setTaskArchiveState(item, item.completed);
     }
     const root = normalizePath(this.settings.tasksFolder.trim());
@@ -1346,6 +1363,7 @@ export default class WorkTracePlugin extends Plugin {
       refreshDashboard,
       "暂无任务。",
       previousSectionStates.get("long-term") ?? true,
+      "long-term",
     );
     const temporaryItems = items.filter((item) => !item.archived && item.taskKind === "temporary");
     this.renderTaskDashboardSection(
@@ -1356,17 +1374,34 @@ export default class WorkTracePlugin extends Plugin {
       refreshDashboard,
       "暂无任务。",
       previousSectionStates.get("temporary") ?? true,
+      "temporary",
     );
     const archivedItems = items.filter((item) => item.archived);
-    this.renderTaskDashboardSection(
-      element,
-      "completed",
-      "已完成",
-      archivedItems,
-      refreshDashboard,
-      "暂无已完成任务。",
-      previousSectionStates.get("completed") ?? false,
-    );
+    const completedSection = element.createEl("details", { cls: "worktrace-dashboard-section" });
+    completedSection.dataset.worktraceSection = "completed";
+    completedSection.open = previousSectionStates.get("completed") ?? false;
+    completedSection.createEl("summary", { text: `已完成 (${archivedItems.length})` });
+    const completedContent = completedSection.createDiv({ cls: "worktrace-dashboard-section-content" });
+    if (archivedItems.length === 0) {
+      completedContent.createEl("p", { text: "暂无已完成任务。", cls: "worktrace-empty" });
+    } else {
+      for (const taskKind of ["long-term", "temporary"] as const) {
+        const groupItems = archivedItems.filter((item) => item.taskKind === taskKind);
+        if (groupItems.length === 0) continue;
+        const group = completedContent.createDiv({ cls: "worktrace-dashboard-completed-group" });
+        group.createEl("h4", {
+          text: `${taskKind === "temporary" ? "限期任务" : "长期任务"} (${groupItems.length})`,
+        });
+        this.renderTaskDashboardItems(
+          group,
+          groupItems,
+          element,
+          refreshDashboard,
+          "暂无已完成任务。",
+          taskKind,
+        );
+      }
+    }
   }
 
   private renderTaskDashboardSection(
@@ -1377,6 +1412,7 @@ export default class WorkTracePlugin extends Plugin {
     refreshDashboard: () => void,
     emptyMessage: string,
     open: boolean,
+    taskKind: TaskKind,
   ): void {
     const section = container.createEl("details", { cls: "worktrace-dashboard-section" });
     section.dataset.worktraceSection = id;
@@ -1389,6 +1425,7 @@ export default class WorkTracePlugin extends Plugin {
       container,
       refreshDashboard,
       emptyMessage,
+      taskKind,
     );
   }
 
@@ -1398,19 +1435,27 @@ export default class WorkTracePlugin extends Plugin {
     dashboard: HTMLElement,
     refreshDashboard: () => void,
     emptyMessage: string,
+    taskKind: TaskKind,
   ): void {
     if (items.length === 0) {
       container.createEl("p", { text: emptyMessage, cls: "worktrace-empty" });
       return;
     }
-    const columns = container.createDiv({ cls: "worktrace-dashboard-columns" });
+    const columns = container.createDiv({
+      cls: `worktrace-dashboard-columns worktrace-dashboard-columns-${taskKind}`,
+    });
     columns.createSpan({ text: "任务" });
     columns.createSpan({ text: "状态" });
-    columns.createSpan({ text: "最晚完成" });
+    if (taskKind === "temporary") {
+      columns.createSpan({ text: "计划截止日期" });
+      columns.createSpan({ text: "实际完成" });
+    }
     columns.createSpan({ text: "紧急度" });
     columns.createSpan({ text: "操作" });
     for (const item of items) {
-      const row = container.createDiv({ cls: "worktrace-dashboard-item" });
+      const row = container.createDiv({
+        cls: `worktrace-dashboard-item worktrace-dashboard-item-${taskKind}`,
+      });
       const taskCell = row.createDiv({ cls: "worktrace-dashboard-task-cell" });
       const checkbox = taskCell.createEl("input", { type: "checkbox" });
       checkbox.checked = item.completed;
@@ -1440,10 +1485,18 @@ export default class WorkTracePlugin extends Plugin {
         text: this.statusLabel(item.status),
         cls: "worktrace-dashboard-status worktrace-dashboard-status-cell",
       });
-      row.createSpan({
-        text: item.dueDate || (item.taskKind === "temporary" ? "需设置期限" : "—"),
-        cls: `worktrace-dashboard-due-date${item.taskKind === "temporary" && !item.dueDate ? " worktrace-warning" : ""}`,
-      });
+      if (taskKind === "temporary") {
+        row.createSpan({
+          text: item.dueDate || (item.archived ? "—" : "需设置期限"),
+          cls: `worktrace-dashboard-due-date worktrace-dashboard-date-cell${item.dueDate ? "" : " worktrace-warning"}`,
+          attr: { "data-label": "计划截止日期" },
+        });
+        row.createSpan({
+          text: item.completed ? this.dashboardDateLabel(item.completedAt) : "—",
+          cls: "worktrace-dashboard-completion-date worktrace-dashboard-date-cell",
+          attr: { "data-label": "实际完成" },
+        });
+      }
       row.createSpan({
         text: this.urgencyIcon(item.urgency),
         cls: `worktrace-urgency-icon worktrace-urgency-${item.urgency} worktrace-dashboard-urgency-cell`,
@@ -1470,6 +1523,13 @@ export default class WorkTracePlugin extends Plugin {
         }).open();
       });
     }
+  }
+
+  private dashboardDateLabel(value: string | undefined): string {
+    if (!value) return "—";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "—" : localDateKey(date);
   }
 
   private async renderTaskPageActions(element: HTMLElement, filePath: string): Promise<void> {
@@ -1736,7 +1796,7 @@ export default class WorkTracePlugin extends Plugin {
     let taskId: string = entryId;
     if (heading === "## 临时工作与协作") {
       if (!title || !status || !urgency || !dueDate) {
-        throw new Error("限期任务必须设置标题、状态、紧急度和最晚完成日期。");
+        throw new Error("限期任务必须设置标题、状态、紧急度和计划截止日期。");
       }
       taskId = await this.createItem({
         title: title.trim(),
@@ -2132,6 +2192,7 @@ export default class WorkTracePlugin extends Plugin {
       if (taskParentId) continue;
       const completed = frontmatter.completed === true || frontmatter.status === "completed";
       const status = this.workItemStatusValue(frontmatter.status, completed);
+      const statusHistory = this.statusHistoryValue(frontmatter.statusHistory);
       const urgency = taskUrgencyValue(frontmatter.urgency);
       const taskKind: TaskKind = frontmatter.taskKind === "temporary" ||
         file.path.startsWith(`${temporaryFolder}/`) ||
@@ -2145,11 +2206,14 @@ export default class WorkTracePlugin extends Plugin {
         title: frontmatter.title,
         project: this.stringValue(frontmatter.project),
         dueDate: this.stringValue(frontmatter.dueDate),
+        completedAt: this.timestampValue(frontmatter.completedAt) ||
+          latestCompletionTimestamp(statusHistory) ||
+          undefined,
         urgency,
         completed,
         status,
         subtasks: this.subtasksValue(frontmatter.subtasks),
-        statusHistory: this.statusHistoryValue(frontmatter.statusHistory),
+        statusHistory,
         reminderList: this.stringValue(frontmatter.reminderList) || this.settings.selectedReminderListName,
         reminderCalendarIdentifier: this.stringValue(frontmatter.reminderCalendarIdentifier),
         linkedToReminder: frontmatter.linkedToReminder === true,
@@ -2291,6 +2355,7 @@ export default class WorkTracePlugin extends Plugin {
 
     const completionForReminder = decision.action === "to-obsidian" ? remote.completed : item.completed;
     if (decision.action === "to-obsidian") {
+      const observedAt = new Date().toISOString();
       await this.updateFrontmatter(item.filePath, (frontmatter) => {
         frontmatter.completed = remote.completed;
         const nextStatus: WorkItemStatus = remote.completed
@@ -2303,7 +2368,10 @@ export default class WorkTracePlugin extends Plugin {
           ];
         }
         frontmatter.status = nextStatus;
-        frontmatter.updatedAt = new Date().toISOString();
+        if (remote.completed && (!item.completed || !item.completedAt)) {
+          frontmatter.completedAt = remote.completionDate || item.completedAt || observedAt;
+        }
+        frontmatter.updatedAt = observedAt;
       });
     }
 
@@ -2350,16 +2418,19 @@ export default class WorkTracePlugin extends Plugin {
   private async setTaskStatus(item: WorkItem, status: WorkItemStatus): Promise<void> {
     const nextStatus = item.taskKind === "temporary" && status === "planned" ? "in-progress" : status;
     const statusChanged = item.status !== nextStatus;
+    const now = new Date().toISOString();
     await this.updateFrontmatter(item.filePath, (frontmatter) => {
+      const wasCompleted = frontmatter.completed === true || frontmatter.status === "completed";
       if (frontmatter.status !== nextStatus) {
         frontmatter.statusHistory = [
           ...this.statusHistoryValue(frontmatter.statusHistory),
-          { status: nextStatus, changedAt: new Date().toISOString() },
+          { status: nextStatus, changedAt: now },
         ];
       }
       frontmatter.status = nextStatus;
       frontmatter.completed = nextStatus === "completed";
-      frontmatter.updatedAt = new Date().toISOString();
+      if (nextStatus === "completed" && !wasCompleted) frontmatter.completedAt = now;
+      frontmatter.updatedAt = now;
     });
     await this.setTaskArchiveState(item, nextStatus === "completed");
     if (statusChanged && (nextStatus === "in-progress" || nextStatus === "waiting")) {

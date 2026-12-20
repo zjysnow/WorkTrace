@@ -6,6 +6,7 @@ export interface WorkItem {
   title: string;
   project: string;
   dueDate: string;
+  completedAt?: string;
   urgency: TaskUrgency;
   completed: boolean;
   status: WorkItemStatus;
@@ -94,6 +95,19 @@ export interface StatusHistoryEntry {
   changedAt: string;
 }
 
+export function latestCompletionTimestamp(statusHistory: readonly StatusHistoryEntry[]): string {
+  let latestTimestamp = "";
+  let latestTime = Number.NEGATIVE_INFINITY;
+  for (const entry of statusHistory) {
+    if (entry.status !== "completed") continue;
+    const time = Date.parse(entry.changedAt);
+    if (Number.isNaN(time) || time < latestTime) continue;
+    latestTimestamp = entry.changedAt;
+    latestTime = time;
+  }
+  return latestTimestamp;
+}
+
 export function isWorkItemStatus(value: string): value is WorkItemStatus {
   return value === "planned" || value === "in-progress" || value === "waiting" || value === "completed";
 }
@@ -115,6 +129,7 @@ export interface Reminder {
   listName: string;
   calendarIdentifier: string;
   lastModifiedAt: string;
+  completionDate?: string | null;
 }
 
 export interface ReminderList {

@@ -126,7 +126,6 @@
   border-bottom: 1px solid var(--background-modifier-border);
   display: grid;
   gap: 12px;
-  grid-template-columns: minmax(0, 1fr) 140px 110px 64px 240px;
   padding: 8px 0;
 }
 
@@ -135,17 +134,27 @@
   display: grid;
   font-size: var(--font-smaller);
   gap: 12px;
-  grid-template-columns: minmax(0, 1fr) 140px 110px 64px 240px;
   padding: 4px 0;
 }
 
-.worktrace-dashboard-columns span:nth-child(4) {
-  grid-column: 4;
+.worktrace-dashboard-item-long-term,
+.worktrace-dashboard-columns-long-term {
+  grid-template-columns: minmax(0, 1fr) 140px 64px 240px;
+}
+
+.worktrace-dashboard-item-temporary,
+.worktrace-dashboard-columns-temporary {
+  grid-template-columns: minmax(0, 1fr) 120px 112px 112px 64px 240px;
+}
+
+.worktrace-dashboard-columns-long-term span:nth-child(3),
+.worktrace-dashboard-columns-temporary span:nth-child(5) {
   justify-self: center;
   white-space: nowrap;
 }
 
-.worktrace-dashboard-columns span:nth-child(5) {
+.worktrace-dashboard-columns-long-term span:nth-child(4),
+.worktrace-dashboard-columns-temporary span:nth-child(6) {
   justify-self: end;
 }
 
@@ -179,6 +188,20 @@
 .worktrace-dashboard-due-date {
   color: var(--text-muted);
   font-size: var(--font-smaller);
+}
+
+.worktrace-dashboard-date-cell {
+  color: var(--text-muted);
+  font-size: var(--font-smaller);
+  white-space: nowrap;
+}
+
+.worktrace-dashboard-completed-group + .worktrace-dashboard-completed-group {
+  margin-top: 18px;
+}
+
+.worktrace-dashboard-completed-group h4 {
+  margin-bottom: 6px;
 }
 
 .worktrace-dashboard-item > .worktrace-item-actions {
@@ -492,18 +515,26 @@
 }
 
 @media (max-width: 900px) {
-  .worktrace-dashboard-item {
+  .worktrace-dashboard-item-long-term,
+  .worktrace-dashboard-item-temporary {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .worktrace-dashboard-columns {
+  .worktrace-dashboard-columns-long-term,
+  .worktrace-dashboard-columns-temporary {
     display: none;
   }
 
   .worktrace-dashboard-status-cell,
-  .worktrace-dashboard-due-date {
+  .worktrace-dashboard-date-cell {
     grid-column: 1;
     margin-left: 28px;
+  }
+
+  .worktrace-dashboard-date-cell::before {
+    color: var(--text-muted);
+    content: attr(data-label) "：";
+    margin-right: 4px;
   }
 
   .worktrace-dashboard-item > .worktrace-dashboard-urgency-cell {

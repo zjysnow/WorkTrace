@@ -87,9 +87,9 @@ export class TaskModal extends Modal {
             if (value === "temporary") this.status = "in-progress";
             if (dueDateSetting) {
               dueDateSetting
-                .setName(value === "temporary" ? "最晚完成日期" : "Due date")
+                .setName(value === "temporary" ? "计划截止日期" : "Due date")
                 .setDesc(value === "temporary"
-                  ? "限期任务必填；将同步为 Apple 提醒事项截止日期。"
+                  ? "限期任务必填；作为计划截止日期并同步到 Apple 提醒事项。"
                   : "Optional. Uses your local date.");
               updateDueDateVisibility();
             }
@@ -120,10 +120,10 @@ export class TaskModal extends Modal {
       });
 
     dueDateSetting = new Setting(contentEl)
-      .setName(this.taskKind === "temporary" ? "最晚完成日期" : "Due date")
+      .setName(this.taskKind === "temporary" ? "计划截止日期" : "Due date")
       .setDesc(
         this.taskKind === "temporary"
-          ? "限期任务必填；将同步为 Apple 提醒事项截止日期。"
+          ? "限期任务必填；作为计划截止日期并同步到 Apple 提醒事项。"
           : "Optional. Uses your local date.",
       )
       .addText((text) => {
@@ -166,7 +166,7 @@ export class TaskModal extends Modal {
             return;
           }
           if (temporaryTaskDueDateMissing(this.taskKind, this.dueDate)) {
-            this.contentEl.createEl("p", { text: "限期任务需要设置截止日期。", cls: "worktrace-error" });
+            this.contentEl.createEl("p", { text: "限期任务需要设置计划截止日期。", cls: "worktrace-error" });
             return;
           }
           this.onSubmit({
@@ -380,7 +380,7 @@ export class TextEntryModal extends Modal {
     }
     if (this.includeDueDate) {
       new Setting(contentEl)
-        .setName("最晚完成日期")
+        .setName("计划截止日期")
         .addText((text) => {
           text.inputEl.type = "date";
           text.setValue(this.dueDate).onChange((value) => (this.dueDate = value));
@@ -419,7 +419,7 @@ export class TextEntryModal extends Modal {
         return;
       }
       if (this.includeDueDate && !this.dueDate) {
-        new Notice("限期任务需要设置最晚完成日期。");
+        new Notice("限期任务需要设置计划截止日期。");
         return;
       }
       this.onSubmit(
