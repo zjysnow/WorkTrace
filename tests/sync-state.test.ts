@@ -18,6 +18,7 @@ import {
   taskUrgencyLabel,
   taskUrgencyValue,
   normalizeProjectNames,
+  normalizeTaskStatus,
 } from "../src/model";
 import type { WorkItem } from "../src/model";
 import { bridgeExecutableInAppBundle, resolveBridgeExecutable } from "../src/bridge-path";
@@ -88,6 +89,13 @@ describe("completion synchronization", () => {
 
   it("normalizes project names by trimming and ignoring case-insensitive duplicates", () => {
     assert.deepEqual(normalizeProjectNames([" DPU ", "NPU", "dpu", "", "NPU "]), ["DPU", "NPU"]);
+  });
+
+  it("normalizes only the unsupported planned status for deadline-bound tasks", () => {
+    assert.equal(normalizeTaskStatus("temporary", "planned"), "in-progress");
+    assert.equal(normalizeTaskStatus("temporary", "waiting"), "waiting");
+    assert.equal(normalizeTaskStatus("temporary", "completed"), "completed");
+    assert.equal(normalizeTaskStatus("long-term", "planned"), "planned");
   });
 
   it("pushes a local completion change when Reminders still has the sync baseline", () => {
@@ -1056,6 +1064,54 @@ describe("progress log", () => {
       assert.match(summary, /本周工作记录/);
       assert.equal((summary.match(/Reviewed the design/g) ?? []).length, 1);
       assert.doesNotMatch(summary, /每日工作记录/);
+    });
+
+    it("includes status changes according to local dates at a week boundary", () => {
+      const previousTimeZone = process.env.TZ;
+      process.env.TZ = "Asia/Shanghai";
+      try {
+        const week = getIsoWeek(new Date("2026-01-05T02:00:00+08:00"));
+        const changedAt = "2026-01-04T18:00:00.000Z";
+        const completedItem: WorkItem = {
+          id: "task-completed",
+          taskKind: "long-term",
+          title: "Completed Monday task",
+          project: "",
+          dueDate: "",
+          urgency: "medium",
+          completed: true,
+          status: "completed",
+          subtasks: [],
+          statusHistory: [{ status: "completed", changedAt }],
+          reminderList: "",
+          reminderCalendarIdentifier: "",
+          linkedToReminder: false,
+          filePath: "Tasks/completed.md",
+        };
+        const progressingItem: WorkItem = {
+          ...completedItem,
+          id: "task-progressing",
+          title: "Started Monday task",
+          completed: false,
+          status: "in-progress",
+          statusHistory: [{ status: "in-progress", changedAt }],
+          filePath: "Tasks/progressing.md",
+        };
+        const summary = summarizeWeek(
+          week,
+          [],
+          [completedItem, progressingItem],
+          new Map([
+            [completedItem.id, completedItem.statusHistory],
+            [progressingItem.id, progressingItem.statusHistory],
+          ]),
+        );
+        assert.match(summary, /本周完成的任务/);
+        assert.match(summary, /本周推进中的任务/);
+      } finally {
+        if (previousTimeZone === undefined) delete process.env.TZ;
+        else process.env.TZ = previousTimeZone;
+      }
     });
   });
 

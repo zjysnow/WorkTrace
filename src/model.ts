@@ -37,6 +37,10 @@ export type WorkItemStatus = "planned" | "in-progress" | "waiting" | "completed"
 export type TaskKind = "long-term" | "temporary";
 export type TaskUrgency = "high" | "medium" | "low";
 
+export function normalizeTaskStatus(kind: TaskKind, status: WorkItemStatus): WorkItemStatus {
+  return kind === "temporary" && status === "planned" ? "in-progress" : status;
+}
+
 export function taskKindFolderName(kind: TaskKind): string {
   return kind === "temporary" ? "限期任务" : "长期任务";
 }

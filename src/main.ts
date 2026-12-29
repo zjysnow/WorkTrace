@@ -26,6 +26,7 @@ import {
   legacyTaskArchiveFolderPath,
   listProgressEntries,
   normalizeProjectNames,
+  normalizeTaskStatus,
   subtaskProgressEntries,
   taskArchiveFolderPath,
   taskKindFolderName,
@@ -785,7 +786,7 @@ export default class WorkTracePlugin extends Plugin {
     if (temporaryTaskDueDateMissing(input.taskKind, input.dueDate)) {
       throw new Error("限期任务需要设置计划截止日期。");
     }
-    const status = input.taskKind === "temporary" ? "in-progress" : input.status;
+    const status = normalizeTaskStatus(input.taskKind, input.status);
     const folder = this.taskFolder(input.taskKind);
     await this.ensureFolder(folder);
     const id = crypto.randomUUID();
@@ -844,7 +845,7 @@ export default class WorkTracePlugin extends Plugin {
     if (temporaryTaskDueDateMissing(input.taskKind, input.dueDate)) {
       throw new Error("限期任务需要设置计划截止日期。");
     }
-    const status = input.taskKind === "temporary" ? "in-progress" : input.status;
+    const status = normalizeTaskStatus(input.taskKind, input.status);
     const statusChanged = item.status !== status;
     const now = new Date().toISOString();
     await this.updateFrontmatter(item.filePath, (frontmatter) => {
@@ -2361,7 +2362,9 @@ export default class WorkTracePlugin extends Plugin {
         frontmatter.completed = remote.completed;
         const nextStatus: WorkItemStatus = remote.completed
           ? "completed"
-          : frontmatter.status === "completed" ? "planned" : item.status;
+          : frontmatter.status === "completed"
+            ? normalizeTaskStatus(item.taskKind, "planned")
+            : item.status;
         if (frontmatter.status !== nextStatus) {
           frontmatter.statusHistory = [
             ...this.statusHistoryValue(frontmatter.statusHistory),
@@ -2417,7 +2420,7 @@ export default class WorkTracePlugin extends Plugin {
   }
 
   private async setTaskStatus(item: WorkItem, status: WorkItemStatus): Promise<void> {
-    const nextStatus = item.taskKind === "temporary" && status === "planned" ? "in-progress" : status;
+    const nextStatus = normalizeTaskStatus(item.taskKind, status);
     const statusChanged = item.status !== nextStatus;
     const now = new Date().toISOString();
     await this.updateFrontmatter(item.filePath, (frontmatter) => {

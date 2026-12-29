@@ -946,8 +946,8 @@ export function summarizeWeek(
   const completed = items.filter((item) =>
     (historyById.get(item.id) ?? []).some((event) =>
       event.status === "completed" &&
-      event.changedAt.slice(0, 10) >= week.start &&
-      event.changedAt.slice(0, 10) <= week.end
+      statusDateKey(event.changedAt) >= week.start &&
+      statusDateKey(event.changedAt) <= week.end
     )
   );
   const completedIds = new Set(completed.map((item) => item.id));
@@ -955,8 +955,8 @@ export function summarizeWeek(
     !completedIds.has(item.id) &&
     (historyById.get(item.id) ?? []).some((event) =>
       (event.status === "in-progress" || event.status === "waiting") &&
-      event.changedAt.slice(0, 10) >= week.start &&
-      event.changedAt.slice(0, 10) <= week.end
+      statusDateKey(event.changedAt) >= week.start &&
+      statusDateKey(event.changedAt) <= week.end
     )
   );
   const lines: string[] = [];
